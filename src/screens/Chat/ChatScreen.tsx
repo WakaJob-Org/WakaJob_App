@@ -13,9 +13,9 @@ import {
     FlatList,
     TextInput,
     Image,
-    KeyboardAvoidingView,
     Platform,
     Keyboard,
+    LayoutAnimation,
     ActivityIndicator,
 } from 'react-native';
 
@@ -44,6 +44,13 @@ type ChatConversationRouteProp =
         AppStackParamList,
         'ChatConversation'
     >;
+
+// Loose id comparison (string, trimmed, case-insensitive).
+const sameChatUser = (a: any, b: any): boolean =>
+    !!a &&
+    !!b &&
+    String(a).trim().toLowerCase() ===
+        String(b).trim().toLowerCase();
 
 const getMessageKey = (
     message: ClientChatMessage
@@ -221,6 +228,20 @@ const ChatScreen: React.FC =
             setIsKeyboardVisible,
         ] = useState(false);
 
+        // How many pixels of the bottom of this screen the keyboard currently
+        // covers. Measured (not assumed), so it is 0 when the OS already resized
+        // the window for the keyboard and > 0 when it did not - the same code is
+        // correct on iOS and on every Android keyboard/edge-to-edge mode.
+        const [
+            keyboardOverlap,
+            setKeyboardOverlap,
+        ] = useState(0);
+
+        const containerRef =
+            useRef<React.ComponentRef<typeof View>>(
+                null
+            );
+
         const [
             openingJob,
             setOpeningJob,
@@ -319,32 +340,96 @@ const ChatScreen: React.FC =
         }, [jobId, jobTitle]);
 
         useEffect(() => {
-            const showEvent =
-                Platform.OS === 'ios'
-                    ? 'keyboardWillShow'
-                    : 'keyboardDidShow';
+            const isIOS =
+                Platform.OS === 'ios';
 
-            const hideEvent =
-                Platform.OS === 'ios'
-                    ? 'keyboardWillHide'
-                    : 'keyboardDidHide';
+            // iOS reports every keyboard change (show, hide, height change)
+            // through one event, before it animates; Android reports after.
+            const showEvent = isIOS
+                ? 'keyboardWillChangeFrame'
+                : 'keyboardDidShow';
+
+            const hideEvent = isIOS
+                ? 'keyboardWillHide'
+                : 'keyboardDidHide';
 
             const showSub =
                 Keyboard.addListener(
                     showEvent,
-                    () =>
-                        setIsKeyboardVisible(
-                            true
-                        )
+                    (e) => {
+                        const keyboardTop =
+                            e.endCoordinates
+                                .screenY;
+
+                        containerRef.current?.measureInWindow(
+                            (
+                                _x,
+                                y,
+                                _w,
+                                h
+                            ) => {
+                                const overlap =
+                                    Math.max(
+                                        0,
+                                        y +
+                                            h -
+                                            keyboardTop
+                                    );
+
+                                if (isIOS) {
+                                    LayoutAnimation.configureNext(
+                                        LayoutAnimation.create(
+                                            e.duration ||
+                                                250,
+                                            LayoutAnimation
+                                                .Types
+                                                .keyboard,
+                                            LayoutAnimation
+                                                .Properties
+                                                .opacity
+                                        )
+                                    );
+                                }
+
+                                setKeyboardOverlap(
+                                    overlap
+                                );
+                                setIsKeyboardVisible(
+                                    overlap >
+                                        0 ||
+                                        !isIOS
+                                );
+                            }
+                        );
+                    }
                 );
 
             const hideSub =
                 Keyboard.addListener(
                     hideEvent,
-                    () =>
+                    (e) => {
+                        if (isIOS) {
+                            LayoutAnimation.configureNext(
+                                LayoutAnimation.create(
+                                    e?.duration ||
+                                        250,
+                                    LayoutAnimation
+                                        .Types
+                                        .keyboard,
+                                    LayoutAnimation
+                                        .Properties
+                                        .opacity
+                                )
+                            );
+                        }
+
+                        setKeyboardOverlap(
+                            0
+                        );
                         setIsKeyboardVisible(
                             false
-                        )
+                        );
+                    }
                 );
 
             return () => {
@@ -436,8 +521,10 @@ const ChatScreen: React.FC =
                         );
 
                         if (
-                            incoming.sender_id !==
-                            myId
+                            !sameChatUser(
+                                incoming.sender_id,
+                                myId
+                            )
                         ) {
                             markConversationRead(
                                 conversationId
@@ -488,6 +575,25 @@ const ChatScreen: React.FC =
             }
         }, [
             messages.length,
+            loading,
+            scrollToEnd,
+        ]);
+
+        // When the keyboard opens/closes or changes height, keep the newest
+        // message in view just above the input.
+        useEffect(() => {
+            if (loading) return;
+
+            const t = setTimeout(
+                scrollToEnd,
+                60
+            );
+
+            return () =>
+                clearTimeout(t);
+        }, [
+            keyboardOverlap,
+            isKeyboardVisible,
             loading,
             scrollToEnd,
         ]);
@@ -621,9 +727,14 @@ const ChatScreen: React.FC =
                 item: ClientChatMessage;
                 index: number;
             }) => {
+                // Your own messages go on the right, everyone else's on the left.
+                // Ids are compared loosely so formatting differences never put a
+                // message on the wrong side.
                 const mine =
-                    item.sender_id ===
-                    myId;
+                    sameChatUser(
+                        item.sender_id,
+                        myId
+                    );
 
                 const isOpeningMessage =
                     index === 0 &&
@@ -789,19 +900,20 @@ const ChatScreen: React.FC =
             };
 
         return (
-            <KeyboardAvoidingView
-                style={
-                    styles.container
-                }
-                behavior={
-                    Platform.OS ===
-                    'ios'
-                        ? 'padding'
-                        : undefined
-                }
-                keyboardVerticalOffset={
-                    insets.top
-                }
+            // Plain column: header (fixed) -> banners -> message list (flex: 1,
+            // the only thing that scrolls) -> input bar. Padding at the bottom
+            // lifts the input bar above the keyboard when the OS did not already
+            // resize the window, so the header can never be pushed off-screen.
+            <View
+                ref={containerRef}
+                collapsable={false}
+                style={[
+                    styles.container,
+                    {
+                        paddingBottom:
+                            keyboardOverlap,
+                    },
+                ]}
             >
                 <StatusBar style="light" />
 
@@ -977,11 +1089,24 @@ const ChatScreen: React.FC =
                         renderItem={
                             renderItem
                         }
+                        style={
+                            styles.list
+                        }
                         contentContainerStyle={
                             styles.listContent
                         }
                         onContentSizeChange={
                             scrollToEnd
+                        }
+                        onLayout={
+                            scrollToEnd
+                        }
+                        keyboardShouldPersistTaps="handled"
+                        keyboardDismissMode={
+                            Platform.OS ===
+                            'ios'
+                                ? 'interactive'
+                                : 'on-drag'
                         }
                     />
                 )}
@@ -1046,7 +1171,7 @@ const ChatScreen: React.FC =
                         />
                     </TouchableOpacity>
                 </View>
-            </KeyboardAvoidingView>
+            </View>
         );
     };
 
@@ -1126,6 +1251,14 @@ const styles = StyleSheet.create({
         fontSize: 12,
         color: '#B45309',
         fontWeight: '600',
+    },
+
+    // flex: 1 + minHeight: 0 makes the list the only scrolling region: it fills
+    // the space between the (fixed) header and the input bar and is clipped at
+    // the header's bottom edge, so messages scroll *under* the profile header.
+    list: {
+        flex: 1,
+        minHeight: 0,
     },
 
     listContent: {

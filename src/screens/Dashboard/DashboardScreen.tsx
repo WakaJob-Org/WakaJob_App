@@ -25,8 +25,13 @@ import Animated, { useSharedValue, useAnimatedStyle, withTiming, withSequence, w
 import jobService, { Job } from '../../services/jobService';
 import authService from '../../services/authService';
 import { useAuth } from '../../context/AuthContext';
+import { useNotifications } from '../../context/NotificationContext';
 import { AppStackParamList, MainTabParamList } from '../../navigation/types';
 import ApplyModal from '../../components/ApplyModal';
+import NotificationBellIcon from '../../components/NotificationBellIcon';
+import { Badge } from '@/components/ui/badge';
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { Text as UiText } from '@/components/ui/text';
 
 type DashboardNavigationProp = CompositeNavigationProp<
     BottomTabNavigationProp<MainTabParamList, 'Jobs'>,
@@ -50,6 +55,8 @@ interface JobType {
     hasApprentice?: boolean;
     requirements?: string[];
     employerId?: string;
+    // profile photo of the person who posted the job
+    posterPhoto?: string;
 }
 
 import DashboardSkeleton from '../../components/DashboardSkeleton';
@@ -72,6 +79,7 @@ const DASHBOARD_TIPS = [
 
 const DashboardScreen: React.FC = () => {
     const { user, logout, refreshUser, isAuthenticated } = useAuth();
+    const { refreshUnread } = useNotifications();
     
     useFocusEffect(
         React.useCallback(() => {
@@ -104,7 +112,6 @@ const DashboardScreen: React.FC = () => {
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
     const [profile, setProfile] = useState<any>(null);
-    const [expandedJobId, setExpandedJobId] = useState<string | null>(null);
     const [showFilterDropdown, setShowFilterDropdown] = useState(false);
     const [selectedLocation, setSelectedLocation] = useState('');
     const [customLocation, setCustomLocation] = useState('');
@@ -209,6 +216,7 @@ const DashboardScreen: React.FC = () => {
                     imageUrl: job.image_url || job.job_image,
                     requirements: job.qualifications ? job.qualifications.split(',') : [],
                     employerId: job.employer_id,
+                    posterPhoto: job.users?.profiles?.profile_image_url || undefined,
                 };
             });
 
@@ -392,98 +400,106 @@ const DashboardScreen: React.FC = () => {
         </View>
     );
 
+    const formatJobType = (type?: string) =>
+        String(type || '')
+            .split('-')
+            .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+            .join('-');
+
     const renderJobItem = ({ item }: { item: JobType }) => {
-        const isExpanded = expandedJobId === item.id;
+        const saved = isJobSaved(item.id);
+        const typeLabel = formatJobType(item.type);
 
         return (
-            <TouchableOpacity 
-                style={styles.jobCard} 
-                activeOpacity={0.9} 
-                onPress={() => navigation.navigate('JobDetails', { job: item, isSaved: isJobSaved(item.id) })}
+            <TouchableOpacity
+                style={styles.jobCard}
+                activeOpacity={0.9}
+                onPress={() => navigation.navigate('JobDetails', { job: item, isSaved: saved })}
             >
-                <View style={styles.imageContainer}>
-                    {item.imageUrl ? (
-                        <Image source={{ uri: item.imageUrl }} style={styles.jobImage} />
-                    ) : (
-                        <View style={[styles.jobImage, styles.placeholderImage]}>
-                            <Ionicons name="image-outline" size={40} color="#9BA4B1" />
-                        </View>
-                    )}
-                    
-                    {/* Save Button Overlay */}
-                    <TouchableOpacity 
-                        style={styles.saveBadgeSmall} 
-                        onPress={() => handleSaveJob(item)}
-                        activeOpacity={0.8}
-                    >
-                        <Ionicons 
-                            name={isJobSaved(item.id) ? "bookmark" : "bookmark-outline"} 
-                            size={18} 
-                            color={isJobSaved(item.id) ? "#1972ca" : "#FFFFFF"} 
-                        />
-                    </TouchableOpacity>
-                </View>
-
-                {/* Content Section */}
-                <View style={styles.cardBody}>
-                    <Text style={styles.jobTitleText} numberOfLines={1}>{item.title}</Text>
-                    <Text style={styles.companySubText} numberOfLines={1}>{item.company}</Text>
-                    
-                    <View style={styles.cardDetailsRow}>
-                        <View style={styles.cardDetailItem}>
-                            <Ionicons name="location-outline" size={14} color="#64748B" />
-                            <Text style={styles.cardDetailText} numberOfLines={1}>{item.location}</Text>
-                        </View>
-                        <View style={styles.cardDetailItem}>
-                            <Ionicons name="wallet-outline" size={14} color="#64748B" />
-                            <Text style={styles.cardDetailText} numberOfLines={1}>{item.salary}</Text>
-                        </View>
-                    </View>
-
-                    {/* Tags */}
-                    <View style={styles.tagRow}>
-                        {[item.type, item.category, ...(item.tags || [])].filter(Boolean).map((tag, idx) => (
-                            <View key={idx} style={[styles.tag, idx === 0 ? styles.activeTag : null]}>
-                                <Text style={[styles.tagText, idx === 0 ? styles.activeTagText : null]}>{tag}</Text>
+                <View style={styles.cardRow}>
+                    {/* Left: who posted it, then the details */}
+                    <View style={styles.cardLeft}>
+                        <View style={styles.posterRow}>
+                            <Avatar alt={item.company || 'Employer'} className="size-[46px]">
+                                {item.posterPhoto ? <AvatarImage source={{ uri: item.posterPhoto }} /> : null}
+                                <AvatarFallback className="bg-[#E8F0FB]">
+                                    <UiText className="text-xl font-extrabold text-primary">
+                                        {(item.company || '?').charAt(0).toUpperCase()}
+                                    </UiText>
+                                </AvatarFallback>
+                            </Avatar>
+                            <View style={styles.posterText}>
+                                <Text style={styles.posterName} numberOfLines={1}>{item.company}</Text>
+                                <Text style={styles.jobTitleText} numberOfLines={1}>{item.title}</Text>
                             </View>
-                        ))}
+                        </View>
+
+                        <View style={styles.detailRow}>
+                            <Ionicons name="location" size={16} color="#64748B" />
+                            <Text style={styles.detailText} numberOfLines={1}>{item.location}</Text>
+                        </View>
+
+                        <View style={styles.detailRow}>
+                            <Ionicons name="cash-outline" size={16} color="#16A34A" />
+                            <Text style={styles.salaryText} numberOfLines={1}>{item.salary}</Text>
+                        </View>
+
+                        <View style={styles.tagRow}>
+                            {!!typeLabel && (
+                                <Badge className="border-transparent bg-[#E8F0FB] px-3 py-1.5">
+                                    <UiText className="text-xs font-semibold text-[#1E4FC4]">{typeLabel}</UiText>
+                                </Badge>
+                            )}
+                            {!!item.category && (
+                                <Badge className="border-transparent bg-[#FDE8F0] px-3 py-1.5">
+                                    <UiText className="text-xs font-semibold text-[#BE185D]" numberOfLines={1}>
+                                        {item.category}
+                                    </UiText>
+                                </Badge>
+                            )}
+                        </View>
                     </View>
 
-                    {/* Action Row */}
-                    <View style={styles.actionRow}>
-                        <View style={styles.mainApplyBtn}>
-                            <Text style={styles.mainApplyBtnText}>View Details</Text>
-                        </View>
-                        <TouchableOpacity 
-                            style={styles.dropdownBtn}
-                            onPress={() => setExpandedJobId(isExpanded ? null : item.id)}
+                    {/* Right: save button above the job image */}
+                    <View style={styles.cardRight}>
+                        <TouchableOpacity
+                            style={styles.bookmarkBtn}
+                            onPress={() => handleSaveJob(item)}
+                            activeOpacity={0.7}
+                            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                         >
-                            <Ionicons name={isExpanded ? "chevron-up" : "chevron-down"} size={22} color="#1972ca" />
+                            <Ionicons
+                                name={saved ? 'bookmark' : 'bookmark-outline'}
+                                size={24}
+                                color={saved ? '#1972ca' : '#334155'}
+                            />
                         </TouchableOpacity>
-                    </View>
 
-                    {/* Dropdown Content */}
-                    {isExpanded && (
-                        <View style={styles.expandedContent}>
-                            <TouchableOpacity
-                                style={styles.apprenticeOption}
-                                onPress={() => {
-                                    setExpandedJobId(null);
-                                    if (user?.id && item.employerId && user.id === item.employerId) {
-                                        Alert.alert("Action Not Allowed", "You cannot apply for a job that you posted.");
-                                        return;
-                                    }
-                                    setApplyingJob(item);
-                                    setDefaultAppType('apprentice');
-                                    setShowApplyModal(true);
-                                }}
-                            >
-                                <Ionicons name="school-outline" size={18} color="#1972ca" />
-                                <Text style={styles.apprenticeText}>Apply as Apprentice</Text>
-                            </TouchableOpacity>
-                        </View>
-                    )}
+                        {item.imageUrl ? (
+                            <Image source={{ uri: item.imageUrl }} style={styles.jobImage} />
+                        ) : (
+                            <View style={[styles.jobImage, styles.jobImagePlaceholder]}>
+                                <Ionicons name="image-outline" size={28} color="#9BA4B1" />
+                            </View>
+                        )}
+                    </View>
                 </View>
+
+                <TouchableOpacity
+                    style={styles.apprenticeOption}
+                    onPress={() => {
+                        if (user?.id && item.employerId && user.id === item.employerId) {
+                            Alert.alert('Action Not Allowed', 'You cannot apply for a job that you posted.');
+                            return;
+                        }
+                        setApplyingJob(item);
+                        setDefaultAppType('apprentice');
+                        setShowApplyModal(true);
+                    }}
+                >
+                    <Ionicons name="school-outline" size={16} color="#1972ca" />
+                    <Text style={styles.apprenticeText}>Apply as Apprentice</Text>
+                </TouchableOpacity>
             </TouchableOpacity>
         );
     };
@@ -508,8 +524,7 @@ const DashboardScreen: React.FC = () => {
                     <View style={styles.headerActions}>
                         {isAuthenticated && (
                             <TouchableOpacity style={styles.iconButton} onPress={() => navigation.navigate('Notifications')}>
-                                <Ionicons name="notifications-outline" size={24} color="#1972ca" />
-                                <View style={styles.notifDot} />
+                                <NotificationBellIcon color="#1972ca" size={30} />
                             </TouchableOpacity>
                         )}
                         {isAuthenticated ? (
@@ -666,6 +681,8 @@ const DashboardScreen: React.FC = () => {
                         try {
                             await jobService.applyToJob(applyingJob.id, data);
                             showToast("Application sent successfully!");
+                            // pick up the notification the backend records for it
+                            setTimeout(refreshUnread, 1500);
                         } catch (error: any) {
                             Alert.alert("Error", error || "Failed to apply.");
                         }
@@ -696,10 +713,10 @@ const styles = StyleSheet.create({
     headerActions: { flexDirection: 'row', alignItems: 'center', gap: 15 },
     iconButton: { position: 'relative' },
     notifDot: { position: 'absolute', top: 0, right: 0, width: 8, height: 8, borderRadius: 4, backgroundColor: '#FF4D4F', borderWidth: 2, borderColor: '#FFFFFF' },
-    avatar: { width: 40, height: 40, borderRadius: 20, overflow: 'hidden', backgroundColor: '#F3F4F6' },
+    avatar: { width: 48, height: 48, borderRadius: 24, overflow: 'hidden', backgroundColor: '#F3F4F6' },
     avatarImage: { width: '100%', height: '100%' },
     avatarInner: { width: '100%', height: '100%', backgroundColor: '#1972ca', justifyContent: 'center', alignItems: 'center' },
-    avatarChar: { color: '#FFFFFF', fontWeight: '600', fontSize: 16 },
+    avatarChar: { color: '#FFFFFF', fontWeight: '600', fontSize: 19 },
     loginButton: { height: 40, paddingHorizontal: 18, borderRadius: 20, backgroundColor: '#1972ca', justifyContent: 'center', alignItems: 'center' },
     loginButtonText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
     availableJobsLabel: { fontSize: 13, fontWeight: '600', color: '#374151', marginTop: 12 },
@@ -812,135 +829,129 @@ const styles = StyleSheet.create({
     actionBtnTextOutline: { color: '#1972ca' },
     jobCard: {
         backgroundColor: '#FFFFFF',
-        borderRadius: 24,
-        marginBottom: 20,
-        overflow: 'hidden',
+        borderRadius: 16,
+        marginBottom: 14,
+        padding: 14,
         borderWidth: 1,
-        borderColor: '#F1F5F9',
+        borderColor: '#E8EDF3',
         shadowColor: '#000',
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.05,
-        shadowRadius: 12,
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.06,
+        shadowRadius: 8,
         elevation: 3,
     },
-    imageContainer: {
-        width: '100%',
-        height: 160,
-        position: 'relative',
-    },
-    saveBadgeSmall: {
-        position: 'absolute',
-        top: 12,
-        right: 12,
-        width: 36,
-        height: 36,
-        borderRadius: 18,
-        backgroundColor: 'rgba(0,0,0,0.3)',
-        justifyContent: 'center',
-        alignItems: 'center',
-    },
-    jobImage: {
-        width: '100%',
-        height: '100%',
-        resizeMode: 'cover',
-    },
-    placeholderImage: {
-        backgroundColor: '#F1F5F9',
-        justifyContent: 'center',
-        alignItems: 'center',
-    },
-    cardBody: {
-        padding: 16,
-    },
-    jobTitleText: {
-        fontSize: 18,
-        fontWeight: 'bold',
-        color: '#111827',
-        marginBottom: 2,
-    },
-    companySubText: {
-        fontSize: 14,
-        color: '#9BA4B1',
-        marginBottom: 10,
-    },
-    cardDetailsRow: {
+    cardRow: {
         flexDirection: 'row',
-        gap: 15,
-        marginBottom: 16,
+        gap: 12,
     },
-    cardDetailItem: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 4,
+    cardLeft: {
         flex: 1,
     },
-    cardDetailText: {
+    posterRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+    },
+    posterAvatar: {
+        width: 46,
+        height: 46,
+        borderRadius: 23,
+        backgroundColor: '#F1F5F9',
+    },
+    posterAvatarFallback: {
+        backgroundColor: '#E8F0FB',
+        justifyContent: 'center',
+        alignItems: 'center',
+    },
+    posterInitial: {
+        fontSize: 20,
+        fontWeight: '800',
+        color: '#1972ca',
+    },
+    posterText: {
+        flex: 1,
+    },
+    posterName: {
+        fontSize: 16,
+        fontWeight: '800',
+        color: '#111827',
+    },
+    jobTitleText: {
         fontSize: 13,
         color: '#64748B',
+        marginTop: 1,
+    },
+    detailRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        marginTop: 9,
+    },
+    detailText: {
+        flex: 1,
+        fontSize: 13,
+        color: '#475569',
+    },
+    salaryText: {
+        flex: 1,
+        fontSize: 14,
+        fontWeight: '700',
+        color: '#16A34A',
     },
     tagRow: {
         flexDirection: 'row',
+        flexWrap: 'wrap',
         gap: 8,
-        marginBottom: 20,
+        marginTop: 11,
     },
     tag: {
-        backgroundColor: '#F8FAFC',
         paddingHorizontal: 12,
-        paddingVertical: 6,
-        borderRadius: 10,
-    },
-    activeTag: {
-        backgroundColor: '#EBF4FF',
+        paddingVertical: 5,
+        borderRadius: 14,
     },
     tagText: {
         fontSize: 12,
         fontWeight: '600',
-        color: '#64748B',
     },
-    activeTagText: {
-        color: '#1972ca',
+    tagType: {
+        backgroundColor: '#E8F0FB',
     },
-    actionRow: {
-        flexDirection: 'row',
-        gap: 12,
+    tagTypeText: {
+        color: '#1E4FC4',
     },
-    mainApplyBtn: {
-        flex: 1,
-        backgroundColor: '#1972ca',
-        height: 50,
+    tagCategory: {
+        backgroundColor: '#FDE8F0',
+    },
+    tagCategoryText: {
+        color: '#BE185D',
+    },
+    cardRight: {
+        width: 104,
+        alignItems: 'flex-end',
+    },
+    bookmarkBtn: {
+        marginBottom: 8,
+    },
+    jobImage: {
+        width: 104,
+        height: 96,
         borderRadius: 12,
+        resizeMode: 'cover',
+    },
+    jobImagePlaceholder: {
+        backgroundColor: '#F1F5F9',
         justifyContent: 'center',
         alignItems: 'center',
-    },
-    mainApplyBtnText: {
-        color: '#FFFFFF',
-        fontSize: 16,
-        fontWeight: '700',
-    },
-    dropdownBtn: {
-        width: 50,
-        height: 50,
-        borderRadius: 12,
-        borderWidth: 1,
-        borderColor: '#E2E8F0',
-        justifyContent: 'center',
-        alignItems: 'center',
-        backgroundColor: '#F8FAFC',
-    },
-    expandedContent: {
-        marginTop: 12,
-        paddingTop: 12,
-        borderTopWidth: 1,
-        borderTopColor: '#F1F5F9',
     },
     apprenticeOption: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 10,
-        paddingVertical: 10,
+        justifyContent: 'center',
+        gap: 6,
+        paddingTop: 12,
     },
     apprenticeText: {
-        fontSize: 15,
+        fontSize: 13,
         fontWeight: '600',
         color: '#1972ca',
     },

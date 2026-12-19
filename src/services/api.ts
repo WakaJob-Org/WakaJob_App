@@ -53,7 +53,13 @@ async function request<T = any>(
             });
         } else {
             // Suppress console.error for expected 404s on empty lists
-            const isExpected404 = error.response.status === 404 && (url.includes('/applications') || url.includes('/jobs/saved'));
+            // (DELETE /notifications...: the backend has no such endpoint yet; the
+            // app falls back to hiding the notification locally, so it's not an error.)
+            const isExpected404 =
+                error.response.status === 404 &&
+                (url.includes('/applications') ||
+                    url.includes('/jobs/saved') ||
+                    (method === 'DELETE' && url.includes('/notifications')));
             if (!isExpected404) {
                 console.error(`[API ERROR ${error.response.status}]:`, { url, method, data: error.response.data });
             }

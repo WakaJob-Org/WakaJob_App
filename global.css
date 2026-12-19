@@ -1,0 +1,30 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Theme variables for the Reusables components. WakaJob's blue (#1972ca) is the
+   primary colour, so every button, badge, focus ring and so on follows it. */
+@layer base {
+  :root {
+    --background: 0 0% 100%;
+    --foreground: 222 30% 11%;
+    --card: 0 0% 100%;
+    --card-foreground: 222 30% 11%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 222 30% 11%;
+    --primary: 210 78% 44%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 210 40% 96%;
+    --secondary-foreground: 210 78% 30%;
+    --muted: 210 20% 96%;
+    --muted-foreground: 215 14% 42%;
+    --accent: 210 60% 95%;
+    --accent-foreground: 210 78% 34%;
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 214 20% 90%;
+    --input: 214 20% 90%;
+    --ring: 210 78% 44%;
+    --radius: 0.75rem;
+  }
+}

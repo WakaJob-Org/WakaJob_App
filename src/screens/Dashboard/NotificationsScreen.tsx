@@ -8,6 +8,7 @@ import {
     Dimensions,
     StatusBar,
     RefreshControl,
+    Alert,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -16,79 +17,34 @@ import Animated, { FadeInDown, FadeInRight } from 'react-native-reanimated';
 const { width } = Dimensions.get('window');
 
 import notificationService, { NotificationData } from '../../services/notificationService';
+import { useNotifications } from '../../context/NotificationContext';
+import { loadJobForDetails } from '../../utils/jobMapping';
 
 type Notification = NotificationData;
-
-const MOCK_NOTIFICATIONS: Notification[] = [
-    {
-        id: '1',
-        type: 'application_received',
-        title: 'Application Received!',
-        description: 'Google has received your application for Software Engineer.',
-        time: '2 hours ago',
-        isUnread: true,
-    },
-    {
-        id: '1b',
-        type: 'application_received',
-        title: 'Application Received!',
-        description: 'Google has received your application for Software Engineer.',
-        time: '2 hours ago',
-        isUnread: false,
-    },
-    {
-        id: '2',
-        type: 'application_accepted',
-        title: 'Application Accepted!',
-        description: 'Meta has moved your application for Product Designer to the next stage.',
-        time: '5 hours ago',
-        isUnread: false,
-    },
-    {
-        id: '3',
-        type: 'job_match',
-        title: 'New Job Match',
-        description: 'A new Senior Developer role at Amazon matches your profile and preferences.',
-        time: '1 day ago',
-        isUnread: false,
-    },
-    {
-        id: '4',
-        type: 'profile_viewed',
-        title: 'Profile Viewed',
-        description: 'A recruiter from Microsoft viewed your profile.',
-        time: '2 days ago',
-        isUnread: false,
-    },
-    {
-        id: '5',
-        type: 'message',
-        title: 'New Message',
-        description: 'You have a new direct message from Sarah Chen regarding the UX role.',
-        time: '3 days ago',
-        isUnread: false,
-    },
-];
 
 import { useNavigation } from '@react-navigation/native';
 
 const NotificationsScreen: React.FC = () => {
     const navigation = useNavigation();
     const insets = useSafeAreaInsets();
+    const { unreadCount, setUnreadCount } = useNotifications();
     const [activeTab, setActiveTab] = useState('All');
     const [notifications, setNotifications] = useState<Notification[]>([]);
     const [refreshing, setRefreshing] = useState(false);
     const [loading, setLoading] = useState(true);
+    const [error, setError] = useState<string | null>(null);
+    const [openingJobId, setOpeningJobId] = useState<string | null>(null);
 
     const fetchNotifications = async () => {
         try {
+            setError(null);
             const data = await notificationService.getNotifications();
-            // If the backend is empty, you could fallback to MOCK_NOTIFICATIONS for demo purposes
-            // setNotifications(data.length > 0 ? data : MOCK_NOTIFICATIONS);
-            setNotifications(data.length > 0 ? data : MOCK_NOTIFICATIONS); // using mock fallback for now since backend might not have them
-        } catch (error) {
-            console.error('Error loading notifications:', error);
-            setNotifications(MOCK_NOTIFICATIONS); // Fallback on error
+            setNotifications(data);
+            setUnreadCount(data.filter((n) => n.isUnread).length);
+        } catch (err: any) {
+            const msg = err?.response?.data?.message || err?.message || 'Could not load notifications';
+            console.error('Error loading notifications:', msg);
+            setError(msg);
         } finally {
             setLoading(false);
             setRefreshing(false);
@@ -113,6 +69,7 @@ const NotificationsScreen: React.FC = () => {
     const handleMarkAllRead = async () => {
         // Optimistic update
         setNotifications(notifications.map(n => ({ ...n, isUnread: false })));
+        setUnreadCount(0);
         try {
             await notificationService.markAllAsRead();
         } catch (error) {
@@ -120,17 +77,94 @@ const NotificationsScreen: React.FC = () => {
         }
     };
 
-    const handleNotificationPress = async (id: string) => {
+    const handleNotificationPress = async (item: Notification) => {
+        const id = item.id;
+
         // Optimistic update
-        setNotifications(notifications.map(n => 
+        const wasUnread = notifications.find(n => n.id === id)?.isUnread;
+        setNotifications(notifications.map(n =>
             n.id === id ? { ...n, isUnread: false } : n
         ));
+        if (wasUnread) setUnreadCount(unreadCount - 1);
+
+        // Open the job this notification is about (if it has one) straight away;
+        // marking it read happens in the background.
+        if (item.jobId) {
+            openJob(item.jobId);
+        }
+
         try {
             await notificationService.markAsRead(id);
         } catch (error) {
             console.error(error);
         }
     };
+
+    const handleDelete = async (item: Notification) => {
+        const previous = notifications;
+        const previousUnread = unreadCount;
+
+        // Optimistic: remove it now, put it back if the delete fails.
+        setNotifications(notifications.filter(n => n.id !== item.id));
+        if (item.isUnread) setUnreadCount(unreadCount - 1);
+
+        try {
+            await notificationService.deleteNotification(item.id);
+        } catch (err: any) {
+            setNotifications(previous);
+            setUnreadCount(previousUnread);
+            Alert.alert('Could not delete', typeof err === 'string' ? err : 'Please try again.');
+        }
+    };
+
+    const handleClearAll = () => {
+        if (notifications.length === 0) return;
+
+        Alert.alert(
+            'Clear all notifications',
+            'Delete all of your notifications? This cannot be undone.',
+            [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                    text: 'Delete all',
+                    style: 'destructive',
+                    onPress: async () => {
+                        const previous = notifications;
+                        const previousUnread = unreadCount;
+                        setNotifications([]);
+                        setUnreadCount(0);
+                        try {
+                            await notificationService.deleteAllNotifications(previous.map(n => n.id));
+                        } catch (err: any) {
+                            setNotifications(previous);
+                            setUnreadCount(previousUnread);
+                            Alert.alert('Could not clear', typeof err === 'string' ? err : 'Please try again.');
+                        }
+                    },
+                },
+            ]
+        );
+    };
+
+    const openJob = async (jobId: string) => {
+        if (openingJobId) return;
+        setOpeningJobId(jobId);
+        try {
+            const job = await loadJobForDetails(jobId);
+            if (!job) {
+                Alert.alert('Job unavailable', 'This job is no longer available.');
+                return;
+            }
+            (navigation as any).navigate('JobDetails', { job });
+        } finally {
+            setOpeningJobId(null);
+        }
+    };
+
+    // What the current tab shows: everything, only unread, or only read.
+    const visibleNotifications = notifications.filter((n) =>
+        activeTab === 'Unread' ? n.isUnread : activeTab === 'Read' ? !n.isUnread : true
+    );
 
     const onRefresh = () => {
         setRefreshing(true);
@@ -142,7 +176,7 @@ const NotificationsScreen: React.FC = () => {
 
         return (
             <TouchableOpacity 
-                onPress={() => handleNotificationPress(item.id)}
+                onPress={() => handleNotificationPress(item)}
                 activeOpacity={0.7}
             >
                 <Animated.View
@@ -165,13 +199,28 @@ const NotificationsScreen: React.FC = () => {
                         </View>
                         <Text style={styles.description}>{item.description}</Text>
 
-                        {item.isUnread && (
+                        {item.isUnread ? (
                             <View style={styles.unreadLabelContainer}>
                                 <View style={styles.unreadDot} />
                                 <Text style={styles.unreadText}>UNREAD</Text>
                             </View>
+                        ) : (
+                            <View style={styles.unreadLabelContainer}>
+                                <Ionicons name="checkmark-done" size={13} color="#9CA3AF" />
+                                <Text style={styles.readText}>READ</Text>
+                            </View>
                         )}
                     </View>
+
+                    <TouchableOpacity
+                        style={styles.deleteBtn}
+                        onPress={() => handleDelete(item)}
+                        activeOpacity={0.6}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                        accessibilityLabel="Delete notification"
+                    >
+                        <Ionicons name="trash-outline" size={20} color="#9CA3AF" />
+                    </TouchableOpacity>
                 </Animated.View>
             </TouchableOpacity>
         );
@@ -191,7 +240,7 @@ const NotificationsScreen: React.FC = () => {
             </View>
 
             <View style={styles.tabsContainer}>
-                {['All', 'Jobs', 'Alerts'].map((tab) => (
+                {['All', 'Unread', 'Read'].map((tab) => (
                     <TouchableOpacity
                         key={tab}
                         style={[styles.tab, activeTab === tab && styles.activeTab]}
@@ -200,10 +249,18 @@ const NotificationsScreen: React.FC = () => {
                         <Text style={[styles.tabText, activeTab === tab && styles.activeTabText]}>{tab}</Text>
                     </TouchableOpacity>
                 ))}
+
+                <View style={{ flex: 1 }} />
+                {notifications.length > 0 && (
+                    <TouchableOpacity onPress={handleClearAll} style={styles.clearAllBtn} activeOpacity={0.7}>
+                        <Ionicons name="trash-outline" size={14} color="#EF4444" />
+                        <Text style={styles.clearAllText}>Clear all</Text>
+                    </TouchableOpacity>
+                )}
             </View>
 
             <FlatList
-                data={notifications}
+                data={visibleNotifications}
                 renderItem={renderItem}
                 keyExtractor={(item) => item.id}
                 showsVerticalScrollIndicator={false}
@@ -211,10 +268,26 @@ const NotificationsScreen: React.FC = () => {
                 refreshControl={
                     <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#1972ca']} />
                 }
-                ListFooterComponent={
-                    <TouchableOpacity style={styles.loadMoreBtn}>
-                        <Text style={styles.loadMoreText}>LOAD OLDER NOTIFICATIONS</Text>
-                    </TouchableOpacity>
+                ListEmptyComponent={
+                    loading ? <View /> : (
+                        <View style={{ alignItems: 'center', paddingTop: 60, paddingHorizontal: 30 }}>
+                            <Ionicons name={error ? 'cloud-offline-outline' : 'notifications-off-outline'} size={48} color="#9BA4B1" />
+                            <Text style={{ marginTop: 12, fontSize: 16, fontWeight: '700', color: '#111827' }}>
+                                {error
+                                    ? 'Could not load notifications'
+                                    : notifications.length > 0 && activeTab === 'Unread'
+                                        ? 'No unread notifications'
+                                        : notifications.length > 0 && activeTab === 'Read'
+                                            ? 'No read notifications'
+                                            : 'No notifications yet'}
+                            </Text>
+                            <Text style={{ marginTop: 6, fontSize: 13, color: '#6B7280', textAlign: 'center' }}>
+                                {error || (notifications.length > 0
+                                    ? 'Switch tabs to see your other notifications.'
+                                    : 'When something happens on your account, it will show up here.')}
+                            </Text>
+                        </View>
+                    )
                 }
             />
         </View>
@@ -240,6 +313,21 @@ const styles = StyleSheet.create({
         fontSize: 22,
         fontWeight: '800',
         color: '#111827',
+    },
+    deleteBtn: {
+        paddingLeft: 10,
+        alignSelf: 'center',
+    },
+    clearAllBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 4,
+        paddingVertical: 6,
+    },
+    clearAllText: {
+        fontSize: 13,
+        fontWeight: '600',
+        color: '#EF4444',
     },
     markReadText: {
         fontSize: 14,
@@ -339,6 +427,12 @@ const styles = StyleSheet.create({
         fontSize: 11,
         fontWeight: '800',
         color: '#1972ca',
+        letterSpacing: 0.5,
+    },
+    readText: {
+        fontSize: 11,
+        fontWeight: '700',
+        color: '#9CA3AF',
         letterSpacing: 0.5,
     },
     loadMoreBtn: {

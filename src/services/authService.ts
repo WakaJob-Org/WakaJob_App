@@ -3,6 +3,7 @@ import { jwtDecode } from 'jwt-decode';
 import CONFIG from '../config';
 import api from './api';
 import { fetchJson, HttpConfig, isFormDataBody } from './httpClient';
+import { invalidateEmployerJobs } from './employerJobsCache';
 
 // Dedicated client for Auth and Public routes (no token injection, no 401 retry)
 const authApi = {
@@ -117,6 +118,8 @@ const authService = {
 
       if (token) {
         console.log('--- TOKEN EXTRACTED FROM SIGNIN ---');
+        // Never reuse a chat token from a previous account on this device.
+        await this.clearChatSession();
         await this.setToken(token);
         if (refreshToken) {
           await SecureStore.setItemAsync('refresh_token', refreshToken);
@@ -306,6 +309,21 @@ const authService = {
     await SecureStore.deleteItemAsync('auth_token');
     await SecureStore.deleteItemAsync('refresh_token');
     await SecureStore.deleteItemAsync('cached_user_name');
+    await SecureStore.deleteItemAsync('profile_photo_version');
+    await invalidateEmployerJobs();
+    await this.clearChatSession();
+  },
+
+  // The chat microservice uses its own token, tied to whoever was logged in when
+  // it was issued. If it survives a logout, the next person to log in on this
+  // device talks to the chat service as the previous user and sees their chats.
+  async clearChatSession(): Promise<void> {
+    try {
+      await SecureStore.deleteItemAsync('chat_token');
+      await SecureStore.deleteItemAsync('chat_token_expires_at');
+    } catch (e) {
+      console.warn('Failed to clear chat session:', e);
+    }
   },
 
   async setToken(token: string): Promise<void> {
@@ -342,7 +360,41 @@ const authService = {
       console.log('getUser RAW RESPONSE:', JSON.stringify(response.data));
 
       // Attempt extraction
-      const userData = response.data.data?.user || response.data.user || response.data.data || response.data;
+      let userData = response.data.data?.user || response.data.user || response.data.data || response.data;
+
+      // PUT /profiles/:id (what the profile screen saves to) writes the profile
+      // record, while /auth/me can return the account's copy of those fields,
+      // which may be stale or cached. Overlay the profile record so what the app
+      // shows (especially the photo) is exactly what was last saved.
+      if (userData?.id) {
+        try {
+          const profRes = await api.get(`/profiles/${userData.id}`);
+          const prof = profRes.data?.data || profRes.data;
+          if (prof && typeof prof === 'object') {
+            const merged = { ...userData };
+            for (const key of ['profile_image_url', 'bio', 'phone_number', 'date_of_birth', 'skills']) {
+              const v = prof[key];
+              if (v !== undefined && v !== null && v !== '') merged[key] = v;
+            }
+            userData = merged;
+          }
+        } catch {
+          // keep the /auth/me data if the profile record can't be read
+        }
+
+        // A new photo is often stored at the same URL as the old one, and the
+        // image cache would keep showing the old picture. Tag the URL with the
+        // time of the last upload so it is fetched fresh.
+        try {
+          const version = await SecureStore.getItemAsync('profile_photo_version');
+          if (version && userData.profile_image_url) {
+            const base = String(userData.profile_image_url).replace(/([?&])v=\d+&?/, '$1').replace(/[?&]$/, '');
+            userData = { ...userData, profile_image_url: `${base}${base.includes('?') ? '&' : '?'}v=${version}` };
+          }
+        } catch {
+          // cache-busting is best effort
+        }
+      }
 
       if (userData && userData.full_name) {
         console.log('getUser: Captured name for cache:', userData.full_name);
@@ -415,37 +467,36 @@ const authService = {
         if (!hasId) data.append('id', activeUserId);
       }
 
-      /**
-       * ANDROID RELIABILITY FIX:
-       * We are switching to native 'fetch' for this specific call.
-       * On some Android devices (Samsung/older), native fetch handles the 'FormData' stream
-       * bridge much more robustly than the Axios library.
-       */
-      console.log(`--- UPDATING PROFILE via FETCH at /profiles/${activeUserId} ---`);
-      
+      // Goes through the shared HTTP helper, which sends multipart bodies via
+      // XMLHttpRequest (Expo's global fetch cannot send React Native file parts).
+      console.log(`--- UPDATING PROFILE at /profiles/${activeUserId} (multipart=${dataIsFormData}) ---`);
+
       const token = await SecureStore.getItemAsync('auth_token');
-      const url = `${CONFIG.API_BASE_URL}/profiles/${activeUserId}`;
 
-      const response = await fetch(url, {
-        method: 'PUT',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Accept': 'application/json',
-          // Important: Content-Type is OMITTED for FormData to allow fetch to set the boundary
-          ...(!dataIsFormData && { 'Content-Type': 'application/json' })
-        },
-        body: dataIsFormData ? data : JSON.stringify(data)
-      });
+      const response = await fetchJson(
+        CONFIG.API_BASE_URL,
+        'PUT',
+        `/profiles/${activeUserId}`,
+        data,
+        { headers: { Authorization: `Bearer ${token}` } },
+        CONFIG.TIMEOUT
+      );
+      const responseData = response.data;
 
-      const responseData = await response.json();
-
-      if (!response.ok) {
-        const errorMsg = responseData?.message || responseData?.error || responseData?.data?.message || `Update failed (${response.status})`;
-        throw new Error(errorMsg);
-      }
+      console.log(
+        `--- PROFILE UPDATE RESPONSE --- status=${response.status} multipart=${dataIsFormData} body=`,
+        JSON.stringify(responseData).slice(0, 600)
+      );
 
       if (!dataIsFormData && data.full_name) {
         await SecureStore.setItemAsync('cached_user_name', data.full_name);
+      }
+
+      // A multipart update carries a new photo: remember when, so the photo URL
+      // can be cache-busted (see getUser).
+      if (dataIsFormData) {
+        await SecureStore.setItemAsync('profile_photo_version', String(Date.now()));
+        console.log('Profile update response (photo):', JSON.stringify(responseData?.data?.profile_image_url ?? responseData?.profile_image_url ?? 'no profile_image_url in response'));
       }
 
       return responseData;
@@ -458,37 +509,30 @@ const authService = {
 
   async verifyEmployer(formData: FormData): Promise<any> {
     try {
-      /**
-       * ANDROID STABILITY IMPROVEMENT:
-       * Switching to native 'fetch' for the multi-document verification upload.
-       * This handles the complex multipart boundary for 4+ files much more 
-       * reliably on Android than Axios.
-       */
-      console.log('--- SUBMITTING EMPLOYER VERIFICATION via FETCH ---');
+      // Multipart upload via the shared HTTP helper (XMLHttpRequest under the
+      // hood - Expo's global fetch cannot send React Native file parts).
+      console.log('--- SUBMITTING EMPLOYER VERIFICATION ---');
       const token = await SecureStore.getItemAsync('auth_token');
-      const url = `${CONFIG.API_BASE_URL}/auth/verify-employer`;
 
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Accept': 'application/json',
-          // Content-Type is OMITTED so fetch can generate the boundary for FormData
-        },
-        body: formData
-      });
-
-      const responseData = await response.json();
-
-      if (!response.ok) {
-        console.error('Verification Error Detail:', JSON.stringify(responseData));
-        if (response.status === 500) {
+      try {
+        const response = await fetchJson(
+          CONFIG.API_BASE_URL,
+          'POST',
+          '/auth/verify-employer',
+          formData,
+          { headers: { Authorization: `Bearer ${token}` } },
+          CONFIG.TIMEOUT
+        );
+        return response.data;
+      } catch (uploadError: any) {
+        const status = uploadError?.response?.status;
+        const body = uploadError?.response?.data;
+        if (status) console.error('Verification Error Detail:', JSON.stringify(body));
+        if (status === 500) {
           throw new Error("Server error (500) during document upload. Please ensure all required files (Council Permit, Business Photo, and ID images) are selected and the files aren't too large.");
         }
-        throw new Error(responseData?.message || responseData?.error || responseData?.data?.message || `Upload failed (${response.status})`);
+        throw new Error(body?.message || body?.error || body?.data?.message || uploadError?.message || 'Upload failed');
       }
-
-      return responseData;
     } catch (error: any) {
       const msg = parseError(error);
       console.error('Employer Verification failure:', msg);

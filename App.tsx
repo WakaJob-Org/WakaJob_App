@@ -6,6 +6,8 @@ import { useFonts, Pacifico_400Regular } from '@expo-google-fonts/pacifico';
 import * as SplashScreen from 'expo-splash-screen';
 import { AuthProvider, useAuth } from './src/context/AuthContext';
 import { ChatProvider } from './src/context/ChatContext';
+import { NotificationProvider } from './src/context/NotificationContext';
+import { PortalHost } from '@rn-primitives/portal';
 import RootNavigator from './src/navigation/RootNavigator';
 import 'react-native-gesture-handler';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -71,9 +73,13 @@ export default function App() {
       <SafeAreaProvider>
         <AuthProvider>
           <ChatProvider>
+            <NotificationProvider>
               <StatusBar style="dark" hidden={false} />
               <MainApp />
-            </ChatProvider>
+              {/* Where Reusables dialogs / dropdowns / popovers render. Keep it last. */}
+              <PortalHost />
+            </NotificationProvider>
+          </ChatProvider>
         </AuthProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>
