@@ -372,6 +372,7 @@ export const ChatProvider: React.FC<{
                     conversation_id: string;
                     recipient_id: string;
                     content: string;
+                    client_id: string;
                 }
             >
         >(new Map());
@@ -723,23 +724,48 @@ export const ChatProvider: React.FC<{
                         userId
                     )
                 ) {
-                    for (
-                        const [
-                            clientId,
-                            pending,
-                        ] of pendingOptimistic.current.entries()
+                    /**
+                     * If the server echoes back the client_id we sent (see
+                     * attemptSend), that is an exact match - use it regardless
+                     * of the pending message's current status. This lets a late
+                     * ack still resolve a bubble that the send timeout already
+                     * marked "failed", instead of spawning a duplicate "sent"
+                     * bubble and leaving the original stuck on "tap to retry".
+                     */
+                    const incomingClientId =
+                        (incoming as any)
+                            .client_id;
+
+                    if (
+                        incomingClientId &&
+                        pendingOptimistic.current.has(
+                            incomingClientId
+                        )
                     ) {
-                        if (
-                            pending.conversation_id ===
-                                incoming.conversation_id &&
-                            pending.content ===
-                                incoming.content &&
-                            pending.status !==
-                                'failed'
+                        reconciledClientId =
+                            incomingClientId;
+                    } else {
+                        for (
+                            const [
+                                clientId,
+                                pending,
+                            ] of pendingOptimistic.current.entries()
                         ) {
-                            reconciledClientId =
-                                clientId;
-                            break;
+                            // The pending message was created under the person's
+                            // single thread id; the server may report it under
+                            // any of that person's conversation ids.
+                            if (
+                                (pending.conversation_id ===
+                                    incoming.conversation_id ||
+                                    pending.conversation_id ===
+                                        threadId) &&
+                                pending.content ===
+                                    incoming.content
+                            ) {
+                                reconciledClientId =
+                                    clientId;
+                                break;
+                            }
                         }
                     }
                 }
@@ -1888,12 +1914,24 @@ export const ChatProvider: React.FC<{
         useCallback(
             (
                 clientId: string,
-                payload: {
+                rawPayload: {
                     conversation_id: string;
                     recipient_id: string;
                     content: string;
                 }
             ) => {
+                /**
+                 * Include our client-generated id on the wire so that if the
+                 * backend echoes it back in the broadcast/ack, we can reconcile
+                 * the exact bubble deterministically instead of guessing by
+                 * content - see handleInboundFrame. Servers that don't
+                 * recognise this field simply ignore it.
+                 */
+                const payload = {
+                    ...rawPayload,
+                    client_id: clientId,
+                };
+
                 const oldTimeout =
                     sendTimeouts.current.get(
                         clientId
