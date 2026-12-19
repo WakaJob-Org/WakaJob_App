@@ -19,6 +19,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import jobService from '../../services/jobService';
 import authService from '../../services/authService';
+import { invalidateEmployerJobs } from '../../services/employerJobsCache';
 
 interface CreateJobScreenProps {
     isVisible?: boolean;
@@ -170,6 +171,10 @@ const CreateJobScreen: React.FC<CreateJobScreenProps> = ({ isVisible, onClose, o
                 Alert.alert('Success', 'Your opportunity has been posted successfully!');
             }
             
+            // The saved copy of "My Listings" is out of date now - drop it so the
+            // next time that screen opens it downloads the new/edited job.
+            await invalidateEmployerJobs();
+
             if (onPost) onPost();
             handleClose();
         } catch (error: any) {

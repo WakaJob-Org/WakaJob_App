@@ -56,6 +56,10 @@ interface ChatContextType {
         >
     ) => ConversationShell;
 
+    getConversationWithUser: (
+        otherUserId: string
+    ) => ConversationShell | undefined;
+
     setActiveConversationId: (
         conversationId: string | null
     ) => void;
@@ -96,21 +100,80 @@ const ChatContext =
         undefined
     );
 
-const registryKey = (
-    userId: string
-) =>
-    `wakajob_chat_conversations_${userId}`;
+// Chats are NOT stored on the device. The chat service is the single source of
+// truth; everything lives in memory only for the current session. This prefix is
+// only used to delete chat data that older app versions saved locally.
+const LEGACY_CHAT_STORAGE_PREFIX = 'wakajob_chat_';
 
-const messagesKey = (
-    userId: string,
-    conversationId: string
-) =>
-    `wakajob_chat_messages_${userId}_${conversationId}`;
+// Ids are compared loosely (string, trimmed, case-insensitive) so a message is
+// never put on the wrong side just because the server formats an id differently.
+const sameUser = (a: any, b: any): boolean =>
+    !!a && !!b && String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+
+// The sender of a raw chat message, whichever field name the server used.
+const senderIdOf = (m: any): string =>
+    String(m?.sender_id ?? m?.senderId ?? m?.sender?.id ?? m?.from ?? '');
+
+// One conversation per person. The chat service creates a separate conversation
+// for every job, so the same two people can have several. Group them by the
+// other person: the thread shown is the one with the smallest id (a stable
+// choice that both people's phones agree on), carrying the latest message and
+// the combined unread count; every id in the group is remembered so history can
+// be merged and incoming messages routed to the single thread.
+const groupConversationsByUser = (
+    list: ConversationShell[]
+): {
+    merged: ConversationShell[];
+    groups: Map<string, string[]>;
+    alias: Map<string, string>;
+} => {
+    const byUser = new Map<string, ConversationShell[]>();
+    const loose: ConversationShell[] = [];
+
+    for (const c of list) {
+        if (!c.otherUserId) {
+            loose.push(c);
+            continue;
+        }
+        const key = String(c.otherUserId).trim().toLowerCase();
+        const arr = byUser.get(key) || [];
+        arr.push(c);
+        byUser.set(key, arr);
+    }
+
+    const groups = new Map<string, string[]>();
+    const alias = new Map<string, string>();
+    const merged: ConversationShell[] = [...loose];
+
+    for (const arr of byUser.values()) {
+        const primary = [...arr].sort((a, b) => (a.id < b.id ? -1 : 1))[0];
+        const latest = [...arr].sort(
+            (a, b) => new Date(b.lastUpdated).getTime() - new Date(a.lastUpdated).getTime()
+        )[0];
+
+        merged.push({
+            ...primary,
+            otherUserName: arr.map((c) => c.otherUserName).find(Boolean) || primary.otherUserName,
+            otherUserPhoto: arr.map((c) => c.otherUserPhoto).find(Boolean) || primary.otherUserPhoto || null,
+            lastMessage: latest.lastMessage,
+            lastUpdated: latest.lastUpdated,
+            unreadCount: arr.reduce((sum, c) => sum + (c.unreadCount || 0), 0),
+        });
+
+        const ids = arr.map((c) => c.id);
+        groups.set(primary.id, ids);
+        ids.forEach((id) => alias.set(id, primary.id));
+    }
+
+    merged.sort(
+        (a, b) => new Date(b.lastUpdated).getTime() - new Date(a.lastUpdated).getTime()
+    );
+
+    return { merged, groups, alias };
+};
 
 const MAX_BACKOFF_MS = 30000;
 const SEND_TIMEOUT_MS = 45000;
-
-const MAX_LOCAL_MESSAGES = 500;
 
 const getMessageId = (
     message: Partial<ClientChatMessage>
@@ -263,6 +326,14 @@ export const ChatProvider: React.FC<{
     const closedByUs =
         useRef(false);
 
+    // primary conversation id -> every conversation id for that same person
+    const conversationGroups =
+        useRef<Map<string, string[]>>(new Map());
+
+    // any conversation id -> the primary id of its person's thread
+    const aliasToPrimary =
+        useRef<Map<string, string>>(new Map());
+
     const activeConversationRef =
         useRef<string | null>(
             null
@@ -326,171 +397,46 @@ export const ChatProvider: React.FC<{
 
     /**
      * =====================================================
-     * LOCAL CONVERSATION STORAGE
+     * NO LOCAL CHAT STORAGE
      * =====================================================
+     *
+     * Conversations and messages are never written to the device. These helpers
+     * are intentionally empty so existing call sites keep working; history is
+     * always re-fetched from the chat service for the signed-in account.
      */
 
     const persist = useCallback(
-        async (
-            next: ConversationShell[]
-        ) => {
-            if (!userId) return;
-
-            try {
-                await AsyncStorage.setItem(
-                    registryKey(userId),
-                    JSON.stringify(next)
-                );
-            } catch (error) {
-                console.error(
-                    'Failed to persist chat conversation registry:',
-                    error
-                );
-            }
-        },
-        [userId]
+        async (_next: ConversationShell[]) => {},
+        []
     );
 
-    /**
-     * =====================================================
-     * LOCAL MESSAGE STORAGE
-     * =====================================================
-     */
+    const persistMessages = useCallback(
+        async (_conversationId: string, _messages: ClientChatMessage[]) => {},
+        []
+    );
 
-    const persistMessages =
-        useCallback(
-            async (
-                conversationId: string,
-                messages: ClientChatMessage[]
-            ) => {
-                if (
-                    !userId ||
-                    !conversationId
-                ) {
-                    return;
-                }
+    const loadLocalMessages = useCallback(
+        async (_conversationId: string): Promise<ClientChatMessage[]> => [],
+        []
+    );
 
-                try {
-                    const cleaned =
-                        dedupeMessages(
-                            messages
-                        );
+    const deleteLocalMessages = useCallback(
+        async (_conversationId: string) => {},
+        []
+    );
 
-                    const limited =
-                        cleaned
-                            .sort(
-                                (
-                                    a,
-                                    b
-                                ) =>
-                                    new Date(
-                                        a.created_at ||
-                                            ''
-                                    ).getTime() -
-                                    new Date(
-                                        b.created_at ||
-                                            ''
-                                    ).getTime()
-                            )
-                            .slice(
-                                -MAX_LOCAL_MESSAGES
-                            );
-
-                    await AsyncStorage.setItem(
-                        messagesKey(
-                            userId,
-                            conversationId
-                        ),
-                        JSON.stringify(
-                            limited
-                        )
-                    );
-                } catch (error) {
-                    console.error(
-                        'Failed to save local chat messages:',
-                        error
-                    );
-                }
-            },
-            [userId]
-        );
-
-    const loadLocalMessages =
-        useCallback(
-            async (
-                conversationId: string
-            ): Promise<ClientChatMessage[]> => {
-                if (
-                    !userId ||
-                    !conversationId
-                ) {
-                    return [];
-                }
-
-                try {
-                    const raw =
-                        await AsyncStorage.getItem(
-                            messagesKey(
-                                userId,
-                                conversationId
-                            )
-                        );
-
-                    if (!raw) {
-                        return [];
-                    }
-
-                    const parsed =
-                        JSON.parse(
-                            raw
-                        );
-
-                    if (
-                        !Array.isArray(
-                            parsed
-                        )
-                    ) {
-                        return [];
-                    }
-
-                    return dedupeMessages(
-                        parsed
-                    );
-                } catch (error) {
-                    console.error(
-                        'Failed to load local chat messages:',
-                        error
-                    );
-
-                    return [];
-                }
-            },
-            [userId]
-        );
-
-    const deleteLocalMessages =
-        useCallback(
-            async (
-                conversationId: string
-            ) => {
-                if (!userId) return;
-
-                try {
-                    await AsyncStorage.removeItem(
-                        messagesKey(
-                            userId,
-                            conversationId
-                        )
-                    );
-                } catch (error) {
-                    console.error(
-                        'Failed to delete local chat messages:',
-                        error
-                    );
-                }
-            },
-            [userId]
-        );
+    // Delete chat data that older versions of the app saved on this device.
+    useEffect(() => {
+        (async () => {
+            try {
+                const keys = await AsyncStorage.getAllKeys();
+                const stale = keys.filter((k) => k.startsWith(LEGACY_CHAT_STORAGE_PREFIX));
+                if (stale.length > 0) await AsyncStorage.multiRemove(stale);
+            } catch (e) {
+                console.warn('Failed to clear legacy chat storage:', e);
+            }
+        })();
+    }, []);
 
     const mergeMessages =
         useCallback(
@@ -712,16 +658,70 @@ export const ChatProvider: React.FC<{
                     return;
                 }
 
-                const incoming:
-                    ChatMessage = raw;
+                const incoming: ChatMessage = {
+                    ...raw,
+                    sender_id: senderIdOf(raw),
+                };
+
+                // Route the message to the single thread for this person, even
+                // if it arrived on another job's conversation id.
+                const rawConversationId =
+                    incoming.conversation_id;
+
+                let primaryId =
+                    aliasToPrimary.current.get(
+                        rawConversationId
+                    );
+
+                if (!primaryId) {
+                    const otherId = sameUser(
+                        incoming.sender_id,
+                        userId
+                    )
+                        ? incoming.recipient_id
+                        : incoming.sender_id;
+
+                    const match =
+                        conversationsRef.current.find(
+                            (c) =>
+                                sameUser(
+                                    c.otherUserId,
+                                    otherId
+                                )
+                        );
+
+                    if (match) {
+                        primaryId = match.id;
+                        aliasToPrimary.current.set(
+                            rawConversationId,
+                            match.id
+                        );
+                        const ids =
+                            conversationGroups.current.get(
+                                match.id
+                            ) || [match.id];
+                        if (!ids.includes(rawConversationId)) {
+                            conversationGroups.current.set(
+                                match.id,
+                                [...ids, rawConversationId]
+                            );
+                        }
+                    }
+                }
+
+                const threadId =
+                    primaryId ||
+                    rawConversationId;
 
                 let reconciledClientId:
                     | string
                     | undefined;
 
                 if (
-                    incoming.sender_id ===
-                    userId
+                    sameUser(
+                        incoming.sender_id,
+                        userId
+                    )
                 ) {
                     for (
                         const [
@@ -751,6 +751,9 @@ export const ChatProvider: React.FC<{
                 const clientMessage:
                     ClientChatMessage = {
                     ...incoming,
+
+                    conversation_id:
+                        threadId,
 
                     status: 'sent',
 
@@ -792,7 +795,7 @@ export const ChatProvider: React.FC<{
 
                 const localMessages =
                     await loadLocalMessages(
-                        incoming.conversation_id
+                        threadId
                     );
 
                 const merged =
@@ -804,22 +807,24 @@ export const ChatProvider: React.FC<{
                     );
 
                 await persistMessages(
-                    incoming.conversation_id,
+                    threadId,
                     merged
                 );
 
                 notifyListeners(
-                    incoming.conversation_id,
+                    threadId,
                     clientMessage
                 );
 
                 const isActive =
                     activeConversationRef.current ===
-                    incoming.conversation_id;
+                    threadId;
 
                 const isFromOther =
-                    incoming.sender_id !==
-                    userId;
+                    !sameUser(
+                        incoming.sender_id,
+                        userId
+                    );
 
                 const existing =
                     conversationsRef.current.find(
@@ -827,11 +832,11 @@ export const ChatProvider: React.FC<{
                             conversation
                         ) =>
                             conversation.id ===
-                            incoming.conversation_id
+                            threadId
                     );
 
                 upsertConversation({
-                    id: incoming.conversation_id,
+                    id: threadId,
 
                     jobId:
                         existing?.jobId ||
@@ -1419,6 +1424,18 @@ export const ChatProvider: React.FC<{
      */
 
     useEffect(() => {
+        // The signed-in user changed (or logged out): drop everything that
+        // belonged to the previous account before loading the new one.
+        setConversations([]);
+        pendingOptimistic.current.clear();
+        sendQueue.current.clear();
+        sendAttempts.current.clear();
+        sendTimeouts.current.forEach((t) => clearTimeout(t));
+        sendTimeouts.current.clear();
+        activeConversationRef.current = null;
+        conversationGroups.current = new Map();
+        aliasToPrimary.current = new Map();
+
         if (!userId) {
             setConversations(
                 []
@@ -1519,7 +1536,10 @@ export const ChatProvider: React.FC<{
                             );
 
                     // Sort once and persist immediately so UI can render quickly.
-                    const sorted = mapped.sort((a,b) => new Date(b.lastUpdated).getTime() - new Date(a.lastUpdated).getTime());
+                    const grouped = groupConversationsByUser(mapped);
+                    conversationGroups.current = grouped.groups;
+                    aliasToPrimary.current = grouped.alias;
+                    const sorted = grouped.merged;
                     setConversations(sorted);
 
                     // For any conversations missing a human-readable name, attempt to
@@ -1552,58 +1572,11 @@ export const ChatProvider: React.FC<{
                     await persist(
                         mapped
                     );
-                } else if (
-                    !cancelled
-                ) {
-                    const raw =
-                        await AsyncStorage.getItem(
-                            registryKey(
-                                userId
-                            )
-                        );
-
-                    if (raw) {
-                        setConversations(
-                            JSON.parse(
-                                raw
-                            )
-                        );
-                    }
+                } else if (!cancelled) {
+                    setConversations([]);
                 }
-            } catch (
-                error
-            ) {
-                console.error(
-                    'Failed to load conversations:',
-                    error
-                );
-
-                try {
-                    const raw =
-                        await AsyncStorage.getItem(
-                            registryKey(
-                                userId
-                            )
-                        );
-
-                    if (
-                        raw &&
-                        !cancelled
-                    ) {
-                        setConversations(
-                            JSON.parse(
-                                raw
-                            )
-                        );
-                    }
-                } catch (
-                    localError
-                ) {
-                    console.error(
-                        'Failed to load local conversations:',
-                        localError
-                    );
-                }
+            } catch (error) {
+                console.error('Failed to load conversations:', error);
             } finally {
                 if (
                     !cancelled
@@ -1673,6 +1646,21 @@ export const ChatProvider: React.FC<{
                 return created;
             },
             [upsertConversation]
+        );
+
+    // The existing thread with this person, if any - so opening a chat from a
+    // second job reuses it instead of creating another conversation.
+    const getConversationWithUser =
+        useCallback(
+            (otherUserId: string) =>
+                conversationsRef.current.find(
+                    (c) =>
+                        sameUser(
+                            c.otherUserId,
+                            otherUserId
+                        )
+                ),
+            []
         );
 
     const setActiveConversationId =
@@ -1791,10 +1779,28 @@ export const ChatProvider: React.FC<{
                     );
 
                 try {
-                    const history =
-                        await chatService.getConversationMessages(
+                    // Every conversation this person has with you (one per job) is
+                    // loaded and merged, so all of it appears in the one thread.
+                    const ids =
+                        conversationGroups.current.get(
                             conversationId
+                        ) || [conversationId];
+
+                    const histories =
+                        await Promise.all(
+                            ids.map((id) =>
+                                chatService
+                                    .getConversationMessages(
+                                        id
+                                    )
+                                    .catch(
+                                        () => []
+                                    )
+                            )
                         );
+
+                    const history =
+                        histories.flat();
 
                     const serverMessages =
                         history.map(
@@ -1802,6 +1808,14 @@ export const ChatProvider: React.FC<{
                                 message
                             ) => ({
                                 ...message,
+
+                                conversation_id:
+                                    conversationId,
+
+                                sender_id:
+                                    senderIdOf(
+                                        message
+                                    ),
 
                                 status:
                                     'sent' as MessageStatus,
@@ -1835,7 +1849,17 @@ export const ChatProvider: React.FC<{
                         merged
                     );
 
-                    return merged;
+                    return [...merged].sort(
+                        (a, b) =>
+                            new Date(
+                                a.created_at ||
+                                    ''
+                            ).getTime() -
+                            new Date(
+                                b.created_at ||
+                                    ''
+                            ).getTime()
+                    );
                 } catch (
                     error
                 ) {
@@ -2334,6 +2358,8 @@ export const ChatProvider: React.FC<{
                 hasEverConnected,
 
                 openConversation,
+
+                getConversationWithUser,
 
                 setActiveConversationId,
 

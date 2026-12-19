@@ -51,11 +51,32 @@ const bottomSheetInterpolator = ({ current, inverted, layouts: { screen } }: Sta
         overlayStyle: {
             opacity: current.progress.interpolate({
                 inputRange: [0, 1],
-                outputRange: [0, 0.45],
+                outputRange: [0, 0.6],
                 extrapolate: 'clamp',
             }),
         },
     };
+};
+
+// Shared options for screens presented as a bottom sheet over the previous screen.
+// Each such screen renders its own transparent, tappable backdrop spacer above its
+// visible sheet content, so both swipe-to-dismiss and tap-to-dismiss work anywhere.
+const bottomSheetScreenOptions = {
+    presentation: 'transparentModal' as const,
+    cardStyleInterpolator: bottomSheetInterpolator,
+    cardOverlayEnabled: true,
+    // No shadow/elevation: iOS and Android render those differently (and Android
+    // ignores them on a transparent card), so the dimmed overlay does the separating.
+    cardStyle: {
+        backgroundColor: 'transparent',
+    },
+    transitionSpec: {
+        open: { animation: 'timing' as const, config: { duration: 350 } },
+        close: { animation: 'timing' as const, config: { duration: 350 } },
+    },
+    gestureEnabled: true,
+    gestureDirection: 'vertical' as const,
+    gestureResponseDistance: SCREEN_HEIGHT,
 };
 
 const AppStack = () => {
@@ -73,7 +94,7 @@ const AppStack = () => {
             <Stack.Screen name="Notifications" component={NotificationsScreen} />
             <Stack.Screen name="Settings" component={SettingsScreen} />
             <Stack.Screen name="CreateJob" component={CreateJobScreen} />
-            <Stack.Screen name="JobDetails" component={JobDetailsScreen} />
+            <Stack.Screen name="JobDetails" component={JobDetailsScreen} options={bottomSheetScreenOptions} />
             <Stack.Screen name="JobApplicants" component={JobApplicantsScreen} />
             <Stack.Screen name="ChatConversation" component={ChatScreen} />
             <Stack.Screen name="ProfileSetup" component={ProfileSetupScreen} />
@@ -89,36 +110,7 @@ const AppStack = () => {
             {!isAuthenticated && (
                 <>
                     <Stack.Group
-                        screenOptions={{
-                            presentation: 'transparentModal',
-                            cardStyleInterpolator: bottomSheetInterpolator,
-                            cardOverlayEnabled: true,
-                            // No overflow/borderRadius here - shadow needs to render unclipped.
-                            // Each screen clips its own rounded corners on its root container.
-                            // No marginTop here (unlike a typical bottom sheet) - the card now
-                            // fills the full screen, and each screen renders its own transparent,
-                            // tappable backdrop spacer above its visible sheet content. That way
-                            // both the swipe-to-dismiss gesture and a tap-to-dismiss handler work
-                            // from anywhere on screen, not just the visible sheet area.
-                            cardStyle: {
-                                backgroundColor: 'transparent',
-                                shadowColor: '#000',
-                                shadowOffset: { width: 0, height: -6 },
-                                shadowOpacity: 0.25,
-                                shadowRadius: 16,
-                                elevation: 24,
-                            },
-                            transitionSpec: {
-                                open: { animation: 'timing', config: { duration: 350 } },
-                                close: { animation: 'timing', config: { duration: 350 } },
-                            },
-                            gestureEnabled: true,
-                            gestureDirection: 'vertical',
-                            // Allow the swipe-to-dismiss gesture to start from anywhere on the
-                            // full screen (including the backdrop spacer above the sheet), not
-                            // just a thin strip near the top edge (the library default).
-                            gestureResponseDistance: SCREEN_HEIGHT,
-                        }}
+                        screenOptions={bottomSheetScreenOptions}
                     >
                         <Stack.Screen name="Login" component={LoginScreen} />
                         <Stack.Screen name="Signup" component={SignupScreen} />

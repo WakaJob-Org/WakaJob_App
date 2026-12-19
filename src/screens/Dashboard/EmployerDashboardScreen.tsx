@@ -12,6 +12,7 @@ import {
     FlatList,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import NotificationBellIcon from '../../components/NotificationBellIcon';
 import { Ionicons } from '@expo/vector-icons';
 import authService from '../../services/authService';
 import jobService, { Job } from '../../services/jobService';
@@ -112,8 +113,7 @@ const EmployerDashboardScreen: React.FC<EmployerDashboardScreenProps> = ({
                     </View>
                     <View style={styles.headerActions}>
                         <TouchableOpacity style={styles.iconBtn} onPress={onNotificationPress}>
-                            <Ionicons name="notifications-outline" size={24} color="#1972ca" />
-                            <View style={styles.notifDot} />
+                            <NotificationBellIcon color="#1972ca" size={28} />
                         </TouchableOpacity>
                         <TouchableOpacity style={styles.avatar} onPress={onProfilePress}>
                             <View style={styles.avatarInner}>
@@ -231,9 +231,9 @@ const styles = StyleSheet.create({
         gap: 12,
     },
     iconBtn: {
-        width: 44,
-        height: 44,
-        borderRadius: 12,
+        width: 50,
+        height: 50,
+        borderRadius: 14,
         backgroundColor: '#F3F4F6',
         justifyContent: 'center',
         alignItems: 'center',
@@ -250,9 +250,9 @@ const styles = StyleSheet.create({
         borderColor: '#FFF',
     },
     avatar: {
-        width: 44,
-        height: 44,
-        borderRadius: 22,
+        width: 50,
+        height: 50,
+        borderRadius: 25,
         overflow: 'hidden',
         backgroundColor: '#1972ca',
     },
@@ -264,7 +264,7 @@ const styles = StyleSheet.create({
     },
     avatarChar: {
         color: '#FFF',
-        fontSize: 18,
+        fontSize: 20,
         fontWeight: 'bold',
     },
     loadingContainer: {
