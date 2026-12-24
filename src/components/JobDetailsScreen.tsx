@@ -10,6 +10,9 @@ import {
     Image,
     ActivityIndicator,
     Alert,
+    Linking,
+    Platform,
+    Pressable,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
@@ -18,7 +21,11 @@ import { useRoute, useNavigation } from '@react-navigation/native';
 import jobService from '../services/jobService';
 import authService from '../services/authService';
 import { useAuth } from '../context/AuthContext';
+import { useNotifications } from '../context/NotificationContext';
 import ApplyModal from './ApplyModal';
+import { SHEET_RADIUS, SHEET_MAX_HEIGHT, sheetHandle } from '../theme/popup';
+import { Button } from '@/components/ui/button';
+import { Text as UiText } from '@/components/ui/text';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
@@ -27,6 +34,7 @@ const JobDetailsScreen: React.FC = () => {
     const navigation = useNavigation<any>();
     const insets = useSafeAreaInsets();
     const { user, isAuthenticated } = useAuth();
+    const { refreshUnread } = useNotifications();
     const { job, isSaved: initialIsSaved, alreadyApplied } = route.params || {};
 
     const [isSaved, setIsSaved] = useState(initialIsSaved || false);
@@ -164,6 +172,9 @@ const JobDetailsScreen: React.FC = () => {
             setIsApplying(true);
             await jobService.applyToJob(job.id, data);
             Alert.alert("Success", "Application sent successfully!");
+            // The backend records a notification for the application; pick it up
+            // so the bell count updates without waiting for the next refresh.
+            setTimeout(refreshUnread, 1500);
         } catch (error: any) {
             Alert.alert("Error", error || "Failed to apply for the job.");
         } finally {
@@ -171,177 +182,190 @@ const JobDetailsScreen: React.FC = () => {
         }
     };
 
+    const imageUri = job.imageUrl || job.image_url;
+    const jobTitle = job.title || job.position_vacant || 'Job';
+    const typeLabel = String(job.type || job.job_type || '')
+        .split('-')
+        .map((w: string) => w.charAt(0).toUpperCase() + w.slice(1))
+        .join('-');
+
+    const openDirections = () => {
+        const q = encodeURIComponent(job.location || '');
+        if (!q) return;
+        const url = Platform.select({
+            ios: `http://maps.apple.com/?q=${q}`,
+            default: `geo:0,0?q=${q}`,
+        }) as string;
+        Linking.openURL(url).catch(() =>
+            Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${q}`).catch(() =>
+                Alert.alert('Error', 'Could not open maps.')
+            )
+        );
+    };
+
+    const ownerActions = (
+        <View style={styles.ownerActionsRow}>
+            <TouchableOpacity
+                style={styles.editJobButton}
+                activeOpacity={0.8}
+                onPress={() => navigation.navigate('CreateJob', { jobToEdit: job })}
+            >
+                <Ionicons name="create-outline" size={16} color="#1972ca" />
+                <Text style={styles.editJobButtonText}>Edit Job</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+                style={styles.applicantsButton}
+                activeOpacity={0.8}
+                onPress={() => navigation.navigate('JobApplicants', { jobId: job.id, jobTitle })}
+            >
+                <Ionicons name="people-outline" size={16} color="#FFFFFF" />
+                <Text style={styles.applicantsButtonText}>Applicants</Text>
+            </TouchableOpacity>
+        </View>
+    );
+
     return (
-        <View style={styles.container}>
-                <StatusBar style="light" />
-                <View style={[styles.header, { paddingTop: insets.top + 14 }]}>
-                    <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backButton}>
-                        <Ionicons name="chevron-back" size={22} color="#FFFFFF" />
-                    </TouchableOpacity>
-                    <Text style={styles.headerTitle}>Job Details</Text>
-                    <TouchableOpacity style={styles.bookmarkButton} onPress={handleSave}>
-                        <Ionicons
-                            name={isSaved ? "bookmark" : "bookmark-outline"}
-                            size={22}
-                            color={isSaved ? "#FBBF24" : "#FFFFFF"}
-                        />
+        <View style={styles.root}>
+            <StatusBar style="light" />
+
+            {/* Tap anywhere above the sheet to dismiss */}
+            <Pressable style={StyleSheet.absoluteFill} onPress={() => navigation.goBack()} />
+
+            <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 12) }]}>
+                <View style={styles.handle} />
+
+                <View style={styles.topBar}>
+                    <TouchableOpacity style={styles.roundBtn} onPress={() => navigation.goBack()} activeOpacity={0.7}>
+                        <Ionicons name="close" size={22} color="#334155" />
                     </TouchableOpacity>
                 </View>
 
-                <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
-                    {(job.imageUrl || job.image_url) ? (
-                        <View style={styles.bannerContainer}>
-                            <Image
-                                source={{ uri: job.imageUrl || job.image_url }}
-                                style={styles.bannerImage}
+                <ScrollView
+                    showsVerticalScrollIndicator={false}
+                    contentContainerStyle={styles.scrollContent}
+                    bounces={false}
+                >
+                    {imageUri ? (
+                        <Image source={{ uri: imageUri }} style={styles.heroImage} />
+                    ) : (
+                        <View style={[styles.heroImage, styles.heroPlaceholder]}>
+                            <Ionicons name="briefcase-outline" size={44} color="#9BA4B1" />
+                        </View>
+                    )}
+
+                    <View style={styles.titleRow}>
+                        <View style={styles.titleCol}>
+                            <Text style={styles.title}>{jobTitle}</Text>
+                            <Text style={styles.company}>{job.company}</Text>
+                        </View>
+                        <TouchableOpacity
+                            style={styles.saveBtn}
+                            onPress={handleSave}
+                            activeOpacity={0.7}
+                            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                        >
+                            <Ionicons
+                                name={isSaved ? 'bookmark' : 'bookmark-outline'}
+                                size={28}
+                                color="#16A34A"
                             />
-                            <View style={styles.bannerOverlay} />
-                            {isJobPoster && (
-                                <View style={styles.ownerActionsRow}>
-                                    <TouchableOpacity
-                                        style={styles.editJobButton}
-                                        activeOpacity={0.8}
-                                        onPress={() => navigation.navigate('CreateJob', { jobToEdit: job })}
-                                    >
-                                        <Ionicons name="create-outline" size={16} color="#FFFFFF" />
-                                        <Text style={styles.editJobButtonText}>Edit Job</Text>
-                                    </TouchableOpacity>
-                                    <TouchableOpacity
-                                        style={styles.applicantsButton}
-                                        activeOpacity={0.8}
-                                        onPress={() => navigation.navigate('JobApplicants', {
-                                            jobId: job.id,
-                                            jobTitle: job.title || job.position_vacant || 'Job',
-                                        })}
-                                    >
-                                        <Ionicons name="people-outline" size={16} color="#FFFFFF" />
-                                        <Text style={styles.applicantsButtonText}>Applicants</Text>
-                                    </TouchableOpacity>
-                                </View>
-                            )}
-                            <View style={styles.bannerInfoContainer}>
-                                <Text style={styles.bannerTitleText}>{job.title}</Text>
-                                <Text style={styles.bannerCompanyText}>{job.company}</Text>
-                                <View style={styles.bannerTagsContainer}>
-                                    <View style={[styles.tag, styles.bannerTagOrange]}>
-                                        <Text style={styles.bannerTagText}>{job.type}</Text>
-                                    </View>
-                                    <View style={[styles.tag, styles.bannerTagGreen]}>
-                                        <Text style={styles.bannerTagText}>{job.category}</Text>
-                                    </View>
-                                </View>
-                            </View>
-                        </View>
-                    ) : null}
+                        </TouchableOpacity>
+                    </View>
 
-                    {/* No image to overlay onto here, so the owner actions stay
-                        as a plain row instead of floating on a photo */}
-                    {isJobPoster && !(job.imageUrl || job.image_url) && (
-                        <View style={styles.ownerActionsRowPlain}>
-                            <TouchableOpacity
-                                style={styles.editJobButtonPlain}
-                                activeOpacity={0.8}
-                                onPress={() => navigation.navigate('CreateJob', { jobToEdit: job })}
-                            >
-                                <Ionicons name="create-outline" size={16} color="#1972ca" />
-                                <Text style={styles.editJobButtonTextPlain}>Edit Job</Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity
-                                style={styles.applicantsButton}
-                                activeOpacity={0.8}
-                                onPress={() => navigation.navigate('JobApplicants', {
-                                    jobId: job.id,
-                                    jobTitle: job.title || job.position_vacant || 'Job',
-                                })}
-                            >
-                                <Ionicons name="people-outline" size={16} color="#FFFFFF" />
-                                <Text style={styles.applicantsButtonText}>Applicants</Text>
-                            </TouchableOpacity>
+                    <View style={styles.verifiedChip}>
+                        <Ionicons name="shield-checkmark" size={14} color="#16A34A" />
+                        <Text style={styles.verifiedText}>Verified Employer</Text>
+                    </View>
+
+                    {isJobPoster && ownerActions}
+
+                    <View style={styles.tilesRow}>
+                        <View style={styles.tile}>
+                            <View style={[styles.tileIcon, { backgroundColor: '#16A34A' }]}>
+                                <Ionicons name="cash-outline" size={20} color="#FFFFFF" />
+                            </View>
+                            <Text style={styles.tileValue} numberOfLines={2}>{job.salary || 'Negotiable'}</Text>
+                        </View>
+                        <View style={styles.tile}>
+                            <View style={[styles.tileIcon, { backgroundColor: '#1E4FC4' }]}>
+                                <Ionicons name="grid-outline" size={20} color="#FFFFFF" />
+                            </View>
+                            <Text style={styles.tileValue} numberOfLines={2}>{job.category || 'General'}</Text>
+                        </View>
+                        <View style={styles.tile}>
+                            <View style={[styles.tileIcon, { backgroundColor: '#16A34A' }]}>
+                                <Ionicons name="time-outline" size={20} color="#FFFFFF" />
+                            </View>
+                            <Text style={styles.tileValue} numberOfLines={2}>{typeLabel || 'Full-time'}</Text>
+                        </View>
+                    </View>
+
+                    {!!parsedData.description && (
+                        <View style={styles.section}>
+                            <Text style={styles.sectionTitle}>About this job</Text>
+                            <Text style={styles.bodyText}>{parsedData.description}</Text>
                         </View>
                     )}
 
-                    {!(job.imageUrl || job.image_url) && (
-                        <View style={styles.companySection}>
-                            <View style={styles.logoContainer}>
-                                <Ionicons name="briefcase" size={40} color="#1972ca" />
-                            </View>
-                            <Text style={styles.jobTitleText}>{job.title}</Text>
-                            <Text style={styles.companyNameText}>{job.company}</Text>
-
-                            <View style={styles.tagsContainer}>
-                                <View style={styles.tag}>
-                                    <Text style={styles.tagText}>{job.type}</Text>
+                    {parsedData.requirements.length > 0 && (
+                        <View style={styles.section}>
+                            <Text style={styles.sectionTitle}>Requirements</Text>
+                            {parsedData.requirements.map((r, i) => (
+                                <View key={i} style={styles.bulletRow}>
+                                    <Text style={styles.bullet}>{'•'}</Text>
+                                    <Text style={styles.bodyText}>{r}</Text>
                                 </View>
-                                <View style={[styles.tag, { backgroundColor: '#E8F2FB' }]}>
-                                    <Text style={[styles.tagText, { color: '#1972ca' }]}>{job.category}</Text>
-                                </View>
-                            </View>
+                            ))}
                         </View>
                     )}
 
-                    <View style={styles.detailsGrid}>
-                        <View style={styles.detailItem}>
-                            <Ionicons name="location-outline" size={20} color="#666" />
-                            <View>
-                                <Text style={styles.detailLabel}>Location</Text>
-                                <Text style={styles.detailValue}>{job.location}</Text>
-                            </View>
+                    {parsedData.perks.length > 0 && (
+                        <View style={styles.section}>
+                            <Text style={styles.sectionTitle}>Perks</Text>
+                            {parsedData.perks.map((r, i) => (
+                                <View key={i} style={styles.bulletRow}>
+                                    <Text style={styles.bullet}>{'•'}</Text>
+                                    <Text style={styles.bodyText}>{r}</Text>
+                                </View>
+                            ))}
                         </View>
-                        <View style={styles.detailItem}>
-                            <Ionicons name="wallet-outline" size={20} color="#666" />
-                            <View>
-                                <Text style={styles.detailLabel}>Salary</Text>
-                                <Text style={styles.detailValue}>{job.salary}</Text>
-                            </View>
-                        </View>
+                    )}
+
+                    <View style={styles.locationCard}>
+                        <Ionicons name="location" size={28} color="#64748B" />
+                        <Text style={styles.locationText} numberOfLines={3}>{job.location}</Text>
+                        <TouchableOpacity style={styles.directionsBtn} onPress={openDirections} activeOpacity={0.85}>
+                            <Text style={styles.directionsText}>Directions</Text>
+                        </TouchableOpacity>
                     </View>
 
-                    <View style={styles.section}>
-                        <Text style={styles.sectionTitle}>Description</Text>
-                        <Text style={styles.descriptionText}>{job.description}</Text>
-                    </View>
-
-                    <View style={styles.section}>
-                        <Text style={styles.sectionTitle}>Contact Information</Text>
-                        <View style={styles.contactCard}>
-                            <View style={styles.contactRow}>
-                                <Ionicons name="mail-outline" size={18} color="#1972ca" />
-                                <Text style={styles.contactValue}>{job.email}</Text>
-                            </View>
-                            <View style={styles.contactRow}>
-                                <Ionicons name="call-outline" size={18} color="#1972ca" />
-                                <Text style={styles.contactValue}>{job.phone}</Text>
-                            </View>
-                        </View>
-                    </View>
                 </ScrollView>
 
-            {/* Footer Buttons - not shown to the job's own poster, who already
-                has Edit Job / Applicants actions at the top of the page instead */}
-            {!isJobPoster && (
-                <View style={[styles.footer, { paddingBottom: 40 + insets.bottom }]}>
-                    <TouchableOpacity
-                        style={[styles.applyButton, { flex: 1 }, (isApplying || alreadyApplied) && styles.applyButtonDisabled]}
+                {/* Not shown to the job's own poster, who has Edit Job / Applicants above */}
+                {!isJobPoster && (
+                    <Button
+                        size="lg"
+                        className={`mt-2 h-[54px] rounded-xl ${alreadyApplied ? 'bg-slate-400' : ''}`}
                         onPress={handleApplyPress}
                         disabled={isApplying || alreadyApplied}
                     >
-                        {alreadyApplied ? (
-                            <Text style={styles.applyButtonText}>Already Applied</Text>
-                        ) : isApplying ? (
+                        {isApplying && !alreadyApplied ? (
                             <ActivityIndicator color="#FFF" />
                         ) : (
-                            <Text style={styles.applyButtonText}>Apply Now</Text>
+                            <UiText className="text-[17px] font-extrabold">
+                                {alreadyApplied ? 'Already Applied' : 'Apply Now!'}
+                            </UiText>
                         )}
-                    </TouchableOpacity>
-                </View>
-            )}
+                    </Button>
+                )}
+            </View>
 
             {!alreadyApplied && (
                 <ApplyModal
                     visible={showApplyModal}
                     onClose={() => setShowApplyModal(false)}
                     onApply={handleApply}
-                    jobTitle={job.title || job.position_vacant || 'Position'}
+                    jobTitle={jobTitle}
                 />
             )}
         </View>
@@ -349,287 +373,223 @@ const JobDetailsScreen: React.FC = () => {
 };
 
 const styles = StyleSheet.create({
-    container: {
+    root: {
         flex: 1,
+        justifyContent: 'flex-end',
+        backgroundColor: 'transparent',
+    },
+    sheet: {
         backgroundColor: '#FFFFFF',
+        borderTopLeftRadius: SHEET_RADIUS,
+        borderTopRightRadius: SHEET_RADIUS,
+        maxHeight: SHEET_MAX_HEIGHT,
+        paddingHorizontal: 16,
+        paddingTop: 8,
+        overflow: 'hidden',
     },
-    header: {
+    handle: {
+        ...sheetHandle,
+        marginBottom: 6,
+    },
+    topBar: {
         flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        paddingHorizontal: 20,
-        paddingTop: 14,
-        paddingBottom: 14,
-        backgroundColor: '#1972ca',
+        justifyContent: 'flex-end',
+        gap: 10,
+        marginBottom: 8,
     },
-    backButton: {
-        width: 34,
-        height: 34,
-        borderRadius: 17,
-        backgroundColor: 'rgba(255, 255, 255, 0.15)',
-        justifyContent: 'center',
-        alignItems: 'center',
-    },
-    headerTitle: {
-        fontSize: 16,
-        fontWeight: 'bold',
-        color: '#FFFFFF',
-    },
-    bookmarkButton: {
-        width: 34,
-        height: 34,
-        borderRadius: 17,
-        backgroundColor: 'rgba(255, 255, 255, 0.15)',
+    roundBtn: {
+        width: 36,
+        height: 36,
+        borderRadius: 18,
+        backgroundColor: '#F1F5F9',
         justifyContent: 'center',
         alignItems: 'center',
     },
     scrollContent: {
-        paddingBottom: 100,
+        paddingBottom: 12,
     },
-    // Floats directly on top of the banner image (bannerContainer is the
-    // positioned ancestor) - glassy semi-transparent buttons since they sit
-    // over a photo, not a plain background.
+    titleRow: {
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        justifyContent: 'space-between',
+        gap: 12,
+    },
+    titleCol: {
+        flex: 1,
+    },
+    saveBtn: {
+        paddingTop: 2,
+    },
+    heroImage: {
+        width: '100%',
+        height: 170,
+        borderRadius: 12,
+        resizeMode: 'cover',
+        marginBottom: 12,
+    },
+    heroPlaceholder: {
+        backgroundColor: '#F1F5F9',
+        justifyContent: 'center',
+        alignItems: 'center',
+    },
+    title: {
+        fontSize: 26,
+        fontWeight: '800',
+        color: '#111827',
+    },
+    company: {
+        fontSize: 18,
+        fontWeight: '700',
+        color: '#94A3B8',
+        marginTop: 2,
+    },
+    verifiedChip: {
+        alignSelf: 'flex-start',
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        backgroundColor: '#E8F2FB',
+        borderRadius: 14,
+        paddingHorizontal: 10,
+        paddingVertical: 5,
+        marginTop: 8,
+    },
+    verifiedText: {
+        fontSize: 12,
+        fontWeight: '600',
+        color: '#1E4FC4',
+    },
     ownerActionsRow: {
-        position: 'absolute',
-        top: 16,
-        left: 16,
-        right: 16,
         flexDirection: 'row',
         gap: 10,
-        zIndex: 2,
+        marginTop: 12,
     },
     editJobButton: {
         flex: 1,
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
-        gap: 8,
-        height: 44,
-        borderRadius: 12,
-        backgroundColor: '#F97316',
+        gap: 6,
+        height: 40,
+        borderRadius: 10,
+        borderWidth: 1,
+        borderColor: '#1972ca',
+        backgroundColor: '#F0F7FF',
     },
     editJobButtonText: {
-        color: '#FFFFFF',
-        fontSize: 13,
+        color: '#1972ca',
         fontWeight: '700',
+        fontSize: 14,
     },
     applicantsButton: {
         flex: 1,
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
-        gap: 8,
-        height: 44,
-        borderRadius: 12,
+        gap: 6,
+        height: 40,
+        borderRadius: 10,
         backgroundColor: '#1972ca',
     },
     applicantsButtonText: {
         color: '#FFFFFF',
-        fontSize: 13,
         fontWeight: '700',
-    },
-    // Fallback for jobs with no image - nothing to overlay onto, so this
-    // renders as a plain row instead (same look the overlay row used to have).
-    ownerActionsRowPlain: {
-        flexDirection: 'row',
-        gap: 12,
-        paddingHorizontal: 20,
-        paddingTop: 16,
-    },
-    editJobButtonPlain: {
-        flex: 1,
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 8,
-        height: 48,
-        borderRadius: 12,
-        backgroundColor: '#F0F7FF',
-        borderWidth: 1,
-        borderColor: '#1972ca',
-    },
-    editJobButtonTextPlain: {
-        color: '#1972ca',
         fontSize: 14,
-        fontWeight: '700',
     },
-    companySection: {
-        alignItems: 'center',
-        paddingVertical: 30,
-        paddingHorizontal: 20,
-    },
-    logoContainer: {
-        width: 80,
-        height: 80,
-        borderRadius: 20,
-        backgroundColor: '#f1f7ff',
-        justifyContent: 'center',
-        alignItems: 'center',
-        marginBottom: 20,
-        overflow: 'hidden',
-    },
-    bannerContainer: {
-        width: '100%',
-        position: 'relative',
-    },
-    bannerImage: {
-        width: '100%',
-        height: 220,
-        resizeMode: 'cover',
-    },
-    bannerOverlay: {
-        ...StyleSheet.absoluteFill,
-        backgroundColor: 'rgba(0, 0, 0, 0.35)',
-    },
-    bannerInfoContainer: {
-        position: 'absolute',
-        bottom: 16,
-        left: 16,
-        right: 16,
-    },
-    bannerTitleText: {
-        fontSize: 26,
-        fontWeight: 'bold',
-        color: '#FFFFFF',
-        textAlign: 'left',
-    },
-    bannerCompanyText: {
-        fontSize: 16,
-        color: '#FFFFFF',
-        marginTop: 4,
-        marginBottom: 10,
-    },
-    bannerTagsContainer: {
+    tilesRow: {
         flexDirection: 'row',
         gap: 10,
+        marginTop: 14,
     },
-    bannerTagOrange: {
-        backgroundColor: '#F97316',
+    tile: {
+        flex: 1,
+        alignItems: 'center',
+        justifyContent: 'flex-start',
+        backgroundColor: '#E8F2FB',
+        borderRadius: 14,
+        paddingVertical: 12,
+        paddingHorizontal: 6,
+        gap: 8,
     },
-    bannerTagGreen: {
-        backgroundColor: '#16A34A',
+    tileIcon: {
+        width: 36,
+        height: 36,
+        borderRadius: 18,
+        justifyContent: 'center',
+        alignItems: 'center',
     },
-    bannerTagText: {
-        fontSize: 12,
-        fontWeight: '600',
-        color: '#FFFFFF',
-    },
-    jobTitleText: {
-        fontSize: 22,
-        fontWeight: 'bold',
-        color: '#1A1A1A',
+    tileValue: {
+        fontSize: 14,
+        fontWeight: '800',
+        color: '#1E4FC4',
         textAlign: 'center',
     },
-    companyNameText: {
-        fontSize: 16,
-        color: '#666',
-        marginTop: 5,
-        marginBottom: 15,
-    },
-    tagsContainer: {
-        flexDirection: 'row',
-        gap: 10,
-    },
-    tag: {
-        backgroundColor: '#F1F5F9',
-        paddingHorizontal: 15,
-        paddingVertical: 6,
-        borderRadius: 20,
-    },
-    tagText: {
-        fontSize: 12,
-        fontWeight: '600',
-        color: '#666',
-    },
-    detailsGrid: {
-        flexDirection: 'row',
-        paddingHorizontal: 20,
-        marginBottom: 25,
-        gap: 15,
-    },
-    detailItem: {
-        flex: 1,
-        flexDirection: 'row',
-        alignItems: 'center',
-        backgroundColor: '#F8FAFC',
-        padding: 15,
-        borderRadius: 16,
-        gap: 12,
-    },
-    detailLabel: {
-        fontSize: 10,
-        color: '#94A3B8',
-        fontWeight: '600',
-        textTransform: 'uppercase',
-    },
-    detailValue: {
-        fontSize: 13,
-        fontWeight: 'bold',
-        color: '#334155',
-    },
     section: {
-        paddingHorizontal: 20,
-        marginBottom: 25,
+        marginTop: 16,
     },
     sectionTitle: {
-        fontSize: 16,
-        fontWeight: 'bold',
-        color: '#333',
-        marginBottom: 12,
+        fontSize: 15,
+        fontWeight: '800',
+        color: '#111827',
+        marginBottom: 6,
     },
-    descriptionText: {
+    bodyText: {
+        flexShrink: 1,
         fontSize: 14,
-        color: '#64748B',
-        lineHeight: 24,
+        lineHeight: 21,
+        color: '#334155',
     },
-    contactCard: {
-        backgroundColor: '#FFFFFF',
-        borderWidth: 1,
-        borderColor: '#F1F5F9',
-        borderRadius: 16,
-        padding: 15,
-        gap: 15,
+    bulletRow: {
+        flexDirection: 'row',
+        gap: 8,
+        marginBottom: 2,
     },
-    contactRow: {
+    bullet: {
+        fontSize: 14,
+        lineHeight: 21,
+        color: '#1E4FC4',
+    },
+    locationCard: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 12,
+        gap: 10,
+        backgroundColor: '#E8F2FB',
+        borderRadius: 14,
+        padding: 12,
+        marginTop: 16,
     },
-    contactValue: {
+    locationText: {
+        flex: 1,
         fontSize: 14,
-        color: '#334155',
-        fontWeight: '500',
+        fontWeight: '700',
+        color: '#475569',
     },
-    footer: {
-        position: 'absolute',
-        bottom: 0,
-        left: 0,
-        right: 0,
-        padding: 20,
-        paddingBottom: 40,
-        backgroundColor: '#FFFFFF',
-        borderTopWidth: 1,
-        borderTopColor: '#F1F5F9',
+    directionsBtn: {
+        backgroundColor: '#1E4FC4',
+        borderRadius: 20,
+        paddingHorizontal: 18,
+        paddingVertical: 12,
+    },
+    directionsText: {
+        color: '#FFFFFF',
+        fontSize: 14,
+        fontWeight: '700',
     },
     applyButton: {
+        height: 54,
+        borderRadius: 12,
         backgroundColor: '#1972ca',
-        height: 55,
-        borderRadius: 15,
         justifyContent: 'center',
         alignItems: 'center',
-        shadowColor: '#1972ca',
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.3,
-        shadowRadius: 10,
-        elevation: 8,
+        marginTop: 8,
+    },
+    applyButtonDisabled: {
+        backgroundColor: '#94A3B8',
     },
     applyButtonText: {
         color: '#FFFFFF',
-        fontSize: 16,
-        fontWeight: 'bold',
-    },
-    applyButtonDisabled: {
-        opacity: 0.7,
+        fontSize: 17,
+        fontWeight: '800',
     },
 });
 

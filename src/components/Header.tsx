@@ -3,6 +3,7 @@ import { StyleSheet, View, Text, TouchableOpacity } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
+import NotificationBellIcon from './NotificationBellIcon';
 
 interface HeaderProps {
     title: string;
@@ -49,7 +50,7 @@ const Header: React.FC<HeaderProps> = ({
                 <View style={styles.rightSection}>
                     {showNotification && (
                         <TouchableOpacity style={styles.iconButton} onPress={onNotificationPress}>
-                            <Ionicons name="notifications-outline" size={24} color="#FFFFFF" />
+                            <NotificationBellIcon color="#FFFFFF" ringColor="#1972ca" />
                         </TouchableOpacity>
                     )}
                     {showSettings && (

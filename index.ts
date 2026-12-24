@@ -1,5 +1,8 @@
 import { registerRootComponent } from 'expo';
 
+// Tailwind / theme styles for the Reusables components (must load first)
+import './global.css';
+
 import App from './App';
 
 // registerRootComponent calls AppRegistry.registerComponent('main', () => App);

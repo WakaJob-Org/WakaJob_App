@@ -12,6 +12,7 @@ import {
     Platform,
     Alert,
     RefreshControl,
+    ActivityIndicator,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
@@ -39,6 +40,7 @@ const ProfileScreen: React.FC = () => {
     const [userId, setUserId] = useState<string | null>(null);
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
+    const [uploadingPhoto, setUploadingPhoto] = useState(false);
     const [skills, setSkills] = useState<{ id: string; name: string }[]>([]);
     const [showDatePicker, setShowDatePicker] = useState(false);
     const [dobDate, setDobDate] = useState<Date>(new Date());
@@ -181,7 +183,10 @@ const ProfileScreen: React.FC = () => {
                     const type = match ? `image/${match[1]}` : `image/jpeg`;
 
                     const fileObj = {
-                        uri: Platform.OS === 'android' ? uri : uri.replace('file://', ''),
+                        // Keep the full file:// URI on both platforms. Stripping the
+                        // scheme on iOS makes React Native send an empty file part,
+                        // so the server saves the text fields but not the photo.
+                        uri,
                         name: filename,
                         type,
                     };
@@ -226,7 +231,7 @@ const ProfileScreen: React.FC = () => {
                     formData.append('skills', JSON.stringify(skills.map(s => s.name)));
                     
                     formData.append('profile_image', {
-                        uri: Platform.OS === 'android' ? uri : uri.replace('file://', ''),
+                        uri, // full file:// URI on both platforms (see note above)
                         name: 'profile_update.jpg', // Standardized filename for high compatibility
                         type: 'image/jpeg', // ImageManipulator outputs JPEG
                     } as any);
@@ -241,6 +246,13 @@ const ProfileScreen: React.FC = () => {
 
             // Refresh the global user context so other screens (like Home) update immediately
             await refreshUser();
+
+            // Show what the server actually saved instead of the local file we
+            // just picked - so what you see here is what a refresh will show too.
+            const saved = await authService.getUser();
+            if (saved?.profile_image_url) {
+                setProfilePhoto(saved.profile_image_url);
+            }
 
             // Return to the view mode without a popup for smoother UX
             setEditSection('none');
@@ -278,7 +290,63 @@ const ProfileScreen: React.FC = () => {
         });
 
         if (!result.canceled && result.assets[0].uri) {
-            setProfilePhoto(result.assets[0].uri);
+            // Upload right away. Picking a photo used to only change what is shown
+            // on screen - nothing was sent to the server until a separate Edit
+            // screen was saved, so a refresh brought the old photo back.
+            uploadPhoto(result.assets[0].uri);
+        }
+    };
+
+    const uploadPhoto = async (pickedUri: string) => {
+        const previousPhoto = profilePhoto;
+        setProfilePhoto(pickedUri); // instant preview
+        setUploadingPhoto(true);
+
+        try {
+            // Resize/compress first - keeps the upload small on slow connections
+            let uploadUri = pickedUri;
+            try {
+                const manipulated = await ImageManipulator.manipulateAsync(
+                    pickedUri,
+                    [{ resize: { width: 700 } }],
+                    { compress: 0.6, format: ImageManipulator.SaveFormat.JPEG }
+                );
+                uploadUri = manipulated.uri;
+            } catch (manipError) {
+                console.warn('Image manipulation failed, uploading original:', manipError);
+            }
+
+            // The backend rejects an update that has no text field at all, so send
+            // the current name (read from the server, not from possibly stale screen
+            // state) alongside the photo. It is the unchanged value, so nothing else
+            // about the profile is touched.
+            const current = await authService.getUser();
+            const currentName = current?.full_name || username;
+
+            const formData = new FormData();
+            if (currentName) {
+                formData.append('full_name', currentName);
+            }
+            formData.append('profile_image', {
+                uri: uploadUri,
+                name: 'profile.jpg',
+                type: 'image/jpeg',
+            } as any);
+
+            await authService.updateProfile(userId || 'me', formData);
+            await refreshUser();
+
+            // Show what the server actually stored
+            const saved = await authService.getUser();
+            if (saved?.profile_image_url) {
+                setProfilePhoto(saved.profile_image_url);
+            }
+        } catch (error: any) {
+            console.error('Profile photo upload failed:', error);
+            setProfilePhoto(previousPhoto);
+            Alert.alert('Upload failed', error?.message || 'Could not update your profile photo. Please try again.');
+        } finally {
+            setUploadingPhoto(false);
         }
     };
 
@@ -634,7 +702,12 @@ const ProfileScreen: React.FC = () => {
                                 <Text style={styles.avatarInitialsText}>{avatarInitials}</Text>
                             </View>
                         )}
-                        <TouchableOpacity style={styles.viewCameraBadge} onPress={pickImage}>
+                        {uploadingPhoto && (
+                            <View style={styles.avatarUploadOverlay}>
+                                <ActivityIndicator color="#FFFFFF" />
+                            </View>
+                        )}
+                        <TouchableOpacity style={styles.viewCameraBadge} onPress={pickImage} disabled={uploadingPhoto}>
                             <Ionicons name="camera" size={14} color="#FFFFFF" />
                         </TouchableOpacity>
                     </View>
@@ -710,15 +783,20 @@ const ProfileScreen: React.FC = () => {
                         </TouchableOpacity>
                     )}
 
-                    <TouchableOpacity style={styles.listItem} onPress={handlePostJobPress}>
-                        <View style={styles.listLeft}>
-                            <Ionicons name="add-circle-outline" size={20} color="#1972ca" />
-                            <Text style={styles.listItemText}>Post a Job</Text>
-                        </View>
-                        <View style={styles.listPlusBadge}>
-                            <Ionicons name="chevron-forward" size={14} color="#1972ca" />
-                        </View>
-                    </TouchableOpacity>
+                    {/* Only verified accounts can post jobs, so the option is not
+                        shown at all to anyone else (the Verification item above is
+                        how they get verified). */}
+                    {isVerified && (
+                        <TouchableOpacity style={styles.listItem} onPress={handlePostJobPress}>
+                            <View style={styles.listLeft}>
+                                <Ionicons name="add-circle-outline" size={20} color="#1972ca" />
+                                <Text style={styles.listItemText}>Post a Job</Text>
+                            </View>
+                            <View style={styles.listPlusBadge}>
+                                <Ionicons name="chevron-forward" size={14} color="#1972ca" />
+                            </View>
+                        </TouchableOpacity>
+                    )}
                 </View>
 
                 <TouchableOpacity style={styles.viewLogoutBtn} onPress={handleLogoutPress}>
@@ -1012,6 +1090,17 @@ const styles = StyleSheet.create({
         height: 100,
         borderRadius: 50,
         backgroundColor: '#F3F4F6',
+    },
+    avatarUploadOverlay: {
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        right: 0,
+        bottom: 0,
+        borderRadius: 55,
+        backgroundColor: 'rgba(0,0,0,0.45)',
+        justifyContent: 'center',
+        alignItems: 'center',
     },
     viewName: {
         fontSize: 20,

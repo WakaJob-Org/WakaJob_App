@@ -19,7 +19,7 @@ import Header from '../../components/Header';
 import { AppStackParamList } from '../../navigation/types';
 import { useAuth } from '../../context/AuthContext';
 import { useChat } from '../../context/ChatContext';
-import chatService, { buildConversationId } from '../../services/chatService';
+import chatService from '../../services/chatService';
 
 type JobApplicantsRouteProp = RouteProp<AppStackParamList, 'JobApplicants'>;
 type StatusKey = 'NEW' | 'UNDER REVIEW' | 'INTERVIEWING' | 'ACCEPTED' | 'REJECTED';
@@ -92,7 +92,7 @@ const JobApplicantsScreen: React.FC = () => {
     const route = useRoute<JobApplicantsRouteProp>();
     const { jobId, jobTitle } = route.params;
     const { user } = useAuth();
-    const { openConversation } = useChat();
+    const { openConversation, getConversationWithUser } = useChat();
 
     const [activeTab, setActiveTab] = useState('All');
     const [searchQuery, setSearchQuery] = useState('');
@@ -156,6 +156,23 @@ const JobApplicantsScreen: React.FC = () => {
             return;
         }
 
+        // One chat per person: if you already have a conversation with this
+        // applicant (for any of your jobs), open that one instead of creating a
+        // second conversation for this job.
+        const existingThread = getConversationWithUser(applicant.workerId);
+        if (existingThread) {
+            setProfileVisible(false);
+            navigation.navigate('ChatConversation', {
+                conversationId: existingThread.id,
+                jobId: existingThread.jobId || jobId,
+                jobTitle: existingThread.jobTitle || jobTitle,
+                otherUserId: applicant.workerId,
+                otherUserName: existingThread.otherUserName || applicant.name,
+                otherUserPhoto: existingThread.otherUserPhoto ?? applicant.photo,
+            });
+            return;
+        }
+
         let conversationId: string;
         try {
             const conv = await chatService.createConversation({
@@ -167,12 +184,16 @@ const JobApplicantsScreen: React.FC = () => {
             });
             conversationId = conv?._id || conv?.id || '';
         } catch (e) {
-            console.warn('Failed to create conversation on server, falling back to client id:', e);
-            conversationId = buildConversationId(jobId, user.id, applicant.workerId);
+            // A conversation id made up on the phone is unknown to the chat server,
+            // so it would only lead to a dead chat. Tell the user instead.
+            console.warn('Failed to create conversation on server:', e);
+            Alert.alert('Could not start chat', 'The chat service is not reachable right now. Please try again in a moment.');
+            return;
         }
 
         if (!conversationId) {
-            conversationId = buildConversationId(jobId, user.id, applicant.workerId);
+            Alert.alert('Could not start chat', 'The chat service did not return a conversation. Please try again.');
+            return;
         }
 
         openConversation({
@@ -218,7 +239,11 @@ const JobApplicantsScreen: React.FC = () => {
             setApplicants(prev => prev.map(app =>
                 app.id === applicantId ? { ...app, status } : app
             ));
-            await jobService.updateApplicationStatus(applicantId, status);
+            // The backend uses lowercase statuses ("under review", "accepted"...).
+            await jobService.updateApplicationStatus(
+                applicantId,
+                status.toLowerCase() as 'accepted' | 'rejected' | 'interviewing' | 'under review'
+            );
         } catch (error) {
             console.error('Failed to update status:', error);
             // Explicit actions (Hire/Decline) must surface a failure - the
