@@ -1,11 +1,27 @@
 import React, { useState, useEffect } from 'react';
-import { Alert, ActivityIndicator, View, Text, TextInput, TouchableOpacity, Dimensions, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Image, Pressable } from 'react-native';
+import {
+  Alert,
+  ActivityIndicator,
+  View,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  Dimensions,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Image,
+  Pressable,
+} from "react-native";
 import SocialAuthButtons from '../../../components/SocialAuthButtons';
 import Animated from 'react-native-reanimated';
 import { Ionicons } from '@expo/vector-icons';
 import { StackNavigationProp } from '@react-navigation/stack';
 import { AppStackParamList } from '../../../navigation/types';
 import { useAuth } from '../../../context/AuthContext';
+import { moderateScale, verticalScale, scale, isLandscape } from '../../../utils/responsive';
+import KeyboardScreen from '../../../components/KeyboardScreen';
 
 import { useRoute } from '@react-navigation/native';
 
@@ -119,25 +135,26 @@ const SignupScreen: React.FC<SignupScreenProps> = ({ navigation }) => {
     };
 
     return (
-        <View style={styles.modalWrapper}>
+        <KeyboardAvoidingView 
+            style={styles.modalWrapper}
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+            keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}
+        >
             {/* Tapping the dimmed area above the sheet dismisses it, same as swiping down */}
-            <Pressable style={styles.backdropSpacer} onPress={() => navigation.goBack()} />
+            <Pressable style={[styles.backdropSpacer, isLandscape() && styles.backdropSpacerLandscape ]} onPress={() => navigation.goBack()} />
 
-            <View style={styles.container}>
+            <View style={[styles.container, isLandscape() && styles.containerLandscape]}>
             <View style={styles.handleContainer}>
                 <View style={styles.handle} />
             </View>
 
-            <KeyboardAvoidingView
-                behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-                style={{ flex: 1 }}
-                keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}
+            <ScrollView
+                contentContainerStyle={styles.scrollContent}
+                showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+                bounces={false}
             >
-                <ScrollView
-                    contentContainerStyle={styles.scrollContent}
-                    showsVerticalScrollIndicator={false}
-                    keyboardShouldPersistTaps="handled"
-                >
+                
                     <View style={styles.header}>
                         <View style={styles.iconContainer}>
                             <Image
@@ -154,8 +171,8 @@ const SignupScreen: React.FC<SignupScreenProps> = ({ navigation }) => {
                     <SocialAuthButtons />
 
                     <View style={styles.form}>
-
                         <View style={styles.inputWrapper}>
+                            {/* Full Name Input */}
                             <Text style={styles.label}>Full Name</Text>
                             <View style={styles.inputContainer}>
                                 <Ionicons name="person-outline" size={20} color="#666" style={styles.inputIcon} />
@@ -173,6 +190,7 @@ const SignupScreen: React.FC<SignupScreenProps> = ({ navigation }) => {
                             {errors.fullName ? <Text style={styles.errorText}>{errors.fullName}</Text> : null}
                         </View>
 
+                        {/* Email Input */}
                         <View style={styles.inputWrapper}>
                             <Text style={styles.label}>Email Address</Text>
                             <View style={[styles.inputContainer, errors.email ? styles.inputError : null]}>
@@ -193,6 +211,7 @@ const SignupScreen: React.FC<SignupScreenProps> = ({ navigation }) => {
                             {errors.email ? <Text style={styles.errorText}>{errors.email}</Text> : null}
                         </View>
 
+                        {/* Password Input */}
                         <View style={styles.inputWrapper}>
                             <Text style={styles.label}>Password</Text>
                             <View style={[styles.inputContainer, errors.password ? styles.inputError : null]}>
@@ -215,6 +234,7 @@ const SignupScreen: React.FC<SignupScreenProps> = ({ navigation }) => {
                             {errors.password ? <Text style={styles.errorText}>{errors.password}</Text> : null}
                         </View>
 
+                        {/* Confirm Password Input */}
                         <View style={styles.inputWrapper}>
                             <Text style={styles.label}>Confirm Password</Text>
                             <View style={[styles.inputContainer, errors.confirmPassword ? styles.inputError : null]}>
@@ -257,10 +277,10 @@ const SignupScreen: React.FC<SignupScreenProps> = ({ navigation }) => {
                             </TouchableOpacity>
                         </View>
                     </View>
-                </ScrollView>
-            </KeyboardAvoidingView>
+                
+            </ScrollView>
             </View>
-        </View>
+        </KeyboardAvoidingView>
     );
 };
 
@@ -274,12 +294,20 @@ const styles = StyleSheet.create({
     backdropSpacer: {
         height: SCREEN_HEIGHT * 0.2,
     },
+     backdropSpacerLandscape: {
+        height: '5%', 
+    },
     container: {
         flex: 1,
         backgroundColor: '#FFFFFF',
         borderTopLeftRadius: 24,
         borderTopRightRadius: 24,
         overflow: 'hidden',
+    },
+    containerLandscape: {
+        borderTopLeftRadius: 16,
+        borderTopRightRadius: 16,
+        maxHeight: '90%',
     },
     handleContainer: {
         alignItems: 'center',
@@ -293,11 +321,13 @@ const styles = StyleSheet.create({
     },
     scrollContent: {
         paddingHorizontal: 24,
-        paddingBottom: 100, // Extra padding to ensure everything is scrollable above keyboard
+        // paddingBottom: 100, // Extra padding to ensure everything is scrollable above keyboard
+        paddingBottom: 60, 
+        flexGrow: 1,
     },
     header: {
         alignItems: 'center',
-        marginBottom: 32,
+        marginBottom: isLandscape() ? 16 : 32,
     },
     iconContainer: {
         width: 60,
@@ -354,7 +384,7 @@ const styles = StyleSheet.create({
         borderColor: '#E0E0E0',
         borderRadius: 12,
         paddingHorizontal: 16,
-        height: 56,
+        height: moderateScale(56), 
         backgroundColor: '#FAFAFA',
     },
     inputIcon: {
@@ -367,7 +397,7 @@ const styles = StyleSheet.create({
     },
     signupButton: {
         backgroundColor: '#1972ca',
-        height: 56,
+        height: moderateScale(56), 
         borderRadius: 12,
         justifyContent: 'center',
         alignItems: 'center',
