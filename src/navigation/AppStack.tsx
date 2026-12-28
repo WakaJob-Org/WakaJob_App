@@ -9,6 +9,7 @@ import MainTabs from './MainTabs';
 import SplashScreen from '../screens/Splash/SplashScreen';
 import NotificationsScreen from '../screens/Dashboard/NotificationsScreen';
 import SettingsScreen from '../screens/Settings/SettingsScreen';
+import OnboardingScreen from '../screens/Onboarding/OnboardingScreen';
 
 import CreateJobScreen from '../screens/Dashboard/CreateJobScreen';
 import JobDetailsScreen from '../components/JobDetailsScreen';
@@ -69,6 +70,7 @@ const AppStack = () => {
             }}
         >
             <Stack.Screen name="Splash" component={SplashScreen} />
+            <Stack.Screen name="Onboarding" component={OnboardingScreen} options={{ gestureEnabled: false }} />
             <Stack.Screen name="MainTabs" component={MainTabs} />
             <Stack.Screen name="Notifications" component={NotificationsScreen} />
             <Stack.Screen name="Settings" component={SettingsScreen} />

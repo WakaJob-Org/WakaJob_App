@@ -11,8 +11,11 @@ import Animated, {
 
 import { StackNavigationProp } from '@react-navigation/stack';
 import { AppStackParamList } from '../../navigation/types';
+import { hasSeenOnboarding } from '../../utils/onboardingStorage';
 
 type SplashScreenNavigationProp = StackNavigationProp<AppStackParamList, 'Splash'>;
+
+const SPLASH_MIN_DURATION = 2500;
 
 const SplashScreen = ({
     navigation
@@ -31,13 +34,47 @@ const SplashScreen = ({
         logoTranslateY.value = withTiming(0, { duration: 1000, easing: Easing.out(Easing.exp) });
     }, []);
 
+
+
     // Show the splash for a few seconds, then auto-continue to the dashboard
+    // useEffect(() => {
+    //     const timeout = setTimeout(() => {
+    //         navigation.reset({ index: 0, routes: [{ name: 'MainTabs' }] });
+    //     }, 2500);
+    //     return () => clearTimeout(timeout);
+    // }, [navigation]);
+
+    // checking the onboarding flag + wait minimum splash time in parallel
     useEffect(() => {
-        const timeout = setTimeout(() => {
-            navigation.reset({ index: 0, routes: [{ name: 'MainTabs' }] });
-        }, 2500);
-        return () => clearTimeout(timeout);
+        let cancelled = false;
+
+        const start = Date.now();
+
+        const run = async () => {
+            const seen = await hasSeenOnboarding();
+
+            // ensuring splash is visible for at least SPLASH_MIN_DURATION
+            const elapsed = Date.now() - start;
+            const remaining = Math.max(0, SPLASH_MIN_DURATION - elapsed);
+            if (remaining > 0) {
+                await new Promise((resolve) => setTimeout(resolve, remaining));
+            }
+
+            if (cancelled) return;
+
+            navigation.reset({
+                index: 0,
+                routes: [{ name: seen ? 'MainTabs' : 'Onboarding' }],
+            });
+        };
+
+        run();
+
+        return () => {
+            cancelled = true;
+        };
     }, [navigation]);
+
 
     const logoStyle = useAnimatedStyle(() => ({
         opacity: logoOpacity.value,
