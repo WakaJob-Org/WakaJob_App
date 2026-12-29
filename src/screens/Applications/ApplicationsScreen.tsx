@@ -9,56 +9,31 @@ import {
     ScrollView,
     TextInput,
     Image,
-    Alert,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import jobService from '../../services/jobService';
 import ApplicationsSkeleton from '../../components/ApplicationsSkeleton';
+import NotificationBellIcon from '../../components/NotificationBellIcon';
+import { Badge } from '@/components/ui/badge';
+import { Text as UiText } from '@/components/ui/text';
 import type { Applicant } from './ApplicantProfileScreen';
 
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../../context/AuthContext';
-import { useChat } from '../../context/ChatContext';
-import chatService, { buildConversationId } from '../../services/chatService';
 
 type StatusKey = 'NEW' | 'UNDER REVIEW' | 'INTERVIEWING' | 'ACCEPTED' | 'REJECTED';
 
-const FILTER_TABS = ['All', 'New', 'Reviewing', 'Interview', 'Accepted', 'Rejected'];
+const FILTER_TABS = ['All', 'Sent', 'Pending', 'Interview', 'Accepted', 'Rejected'];
 
 
 
-const STATUS_CONFIG: Record<StatusKey, { label: string; bg: string; text: string; borderColor: string }> = {
-    'NEW': {
-        label: 'NEW',
-        bg: '#EBF5FF',
-        text: '#2563EB',
-        borderColor: '#BFDBFE',
-    },
-    'UNDER REVIEW': {
-        label: 'UNDER REVIEW',
-        bg: '#FFF7ED',
-        text: '#C2410C',
-        borderColor: '#FED7AA',
-    },
-    'INTERVIEWING': {
-        label: 'INTERVIEWING',
-        bg: '#F5F3FF',
-        text: '#7C3AED',
-        borderColor: '#DDD6FE',
-    },
-    'ACCEPTED': {
-        label: 'ACCEPTED',
-        bg: '#F0FDF4',
-        text: '#16A34A',
-        borderColor: '#BBF7D0',
-    },
-    'REJECTED': {
-        label: 'REJECTED',
-        bg: '#FEF2F2',
-        text: '#EF4444',
-        borderColor: '#FECACA',
-    },
+const STATUS_CONFIG: Record<StatusKey, { label: string; color: string; bg: string }> = {
+    'NEW': { label: 'Sent', color: '#1972ca', bg: '#E3EEFA' },
+    'UNDER REVIEW': { label: 'Pending', color: '#D97706', bg: '#FEF3E2' },
+    'INTERVIEWING': { label: 'Interview', color: '#7C3AED', bg: '#EFE8FD' },
+    'ACCEPTED': { label: 'Accepted', color: '#16A34A', bg: '#E3F6EA' },
+    'REJECTED': { label: 'Rejected', color: '#EF4444', bg: '#FDE9E9' },
 };
 
 const AVATAR_COLORS: Record<string, string> = {
@@ -94,8 +69,7 @@ const mapRawJobToJob = (rawJob: any, jobId?: string | null) => ({
 
 const ApplicationsScreen: React.FC<ApplicationsScreenProps> = ({ onViewApplicant }) => {
     const navigation = useNavigation<any>();
-    const { isAuthenticated, user } = useAuth();
-    const { openConversation } = useChat();
+    const { isAuthenticated } = useAuth();
     const [activeTab, setActiveTab] = useState('All');
     const [searchQuery, setSearchQuery] = useState('');
     const [applicants, setApplicants] = useState<Applicant[]>([]);
@@ -227,8 +201,8 @@ const ApplicationsScreen: React.FC<ApplicationsScreenProps> = ({ onViewApplicant
             item.role.toLowerCase().includes(searchQuery.toLowerCase());
         const matchesTab =
             activeTab === 'All' ||
-            (activeTab === 'New' && item.status === 'NEW') ||
-            (activeTab === 'Reviewing' && item.status === 'UNDER REVIEW') ||
+            (activeTab === 'Sent' && item.status === 'NEW') ||
+            (activeTab === 'Pending' && item.status === 'UNDER REVIEW') ||
             (activeTab === 'Interview' && item.status === 'INTERVIEWING') ||
             (activeTab === 'Accepted' && item.status === 'ACCEPTED') ||
             (activeTab === 'Rejected' && item.status === 'REJECTED');
@@ -264,124 +238,76 @@ const ApplicationsScreen: React.FC<ApplicationsScreenProps> = ({ onViewApplicant
         navigation.navigate('JobDetails', { job, alreadyApplied: true });
     };
 
-    // Worker -> employer entry point, mirroring handleMessageApplicant on the
-    // employer side of JobApplicantsScreen. Same client-derived conversation
-    // id scheme so both sides land in the same thread with no backend call.
-    const handleMessageEmployer = async (item: Applicant) => {
-        const anyItem = item as any;
-        const jobId = anyItem.jobId;
-        const employerId = anyItem.job?.employerId;
-        if (!user?.id || !employerId || !jobId) {
-            Alert.alert('Unable to start chat', 'Missing employer or job id.');
-            return;
-        }
-
-        let conversationId = '';
-        try {
-            const conv = await chatService.createConversation({
-                job_id: jobId,
-                job_title: anyItem.jobTitle || item.name,
-                job_status: 'active',
-                employer_id: employerId,
-                worker_id: user.id,
-            });
-            conversationId = conv?._id || conv?.id || '';
-        } catch (e) {
-            console.warn('Failed to create conversation on server, falling back to client id:', e);
-            conversationId = buildConversationId(jobId, user.id, employerId);
-        }
-
-        if (!conversationId) conversationId = buildConversationId(jobId, user.id, employerId);
-
-        const otherUserName = anyItem.company || anyItem.jobTitle || 'Employer';
-        openConversation({
-            id: conversationId,
-            jobId,
-            jobTitle: anyItem.jobTitle || item.name,
-            otherUserId: employerId,
-            otherUserName,
-            otherUserPhoto: null,
-        });
-        navigation.navigate('ChatConversation', {
-            conversationId,
-            jobId,
-            jobTitle: anyItem.jobTitle || item.name,
-            otherUserId: employerId,
-            otherUserName,
-            otherUserPhoto: null,
-        });
-    };
+    const formatJobType = (type?: string) =>
+        String(type || '')
+            .split('-')
+            .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+            .join('-');
 
     const renderApplicantCard = ({ item }: { item: Applicant }) => {
         const statusCfg = STATUS_CONFIG[item.status as StatusKey] ?? STATUS_CONFIG['NEW'];
         const anyItem = item as any;
+        const typeLabel = formatJobType(anyItem.job?.type);
+        const categoryLabel = anyItem.job?.category as string | undefined;
 
         return (
             <TouchableOpacity
-                style={styles.card}
-                activeOpacity={0.85}
+                style={styles.appCard}
+                activeOpacity={0.9}
                 onPress={() => handleViewDetails(item)}
             >
-                {/* Top row: photo, name, role, badge */}
-                <View style={styles.cardTop}>
-                    {/* Avatar */}
+                {/* Logo, job title + company, status */}
+                <View style={styles.appTopRow}>
                     {item.photo ? (
-                        <Image source={{ uri: item.photo }} style={styles.avatar} />
+                        <Image source={{ uri: item.photo }} style={styles.appLogo} />
                     ) : (
-                        <View style={[styles.avatar, styles.avatarFallback, { backgroundColor: AVATAR_COLORS[item.initials ?? ''] ?? '#1972ca' }]}>
-                            <Text style={styles.avatarInitials}>{item.initials ?? item.name.charAt(0)}</Text>
+                        <View style={[styles.appLogo, styles.appLogoFallback]}>
+                            <Text style={styles.appLogoInitial}>
+                                {(item.name || '?').trim().charAt(0).toUpperCase()}
+                            </Text>
                         </View>
                     )}
 
-                    {/* Name & Role */}
-                    <View style={styles.nameBlock}>
-                        <Text style={styles.applicantName} numberOfLines={1}>{item.name}</Text>
-                        <Text style={styles.applicantRole} numberOfLines={1}>{item.role}</Text>
+                    <View style={styles.appTitleBlock}>
+                        <Text style={styles.appTitle} numberOfLines={1}>{item.name}</Text>
                         {anyItem.company ? (
-                            <Text style={styles.companyText} numberOfLines={1}>
-                                📍 {anyItem.company}
-                            </Text>
-                        ) : null}
-                        {/* Show applied date */}
-                        {anyItem.appliedAt ? (
-                            <Text style={styles.dateText}>
-                                Applied {new Date(anyItem.appliedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
-                            </Text>
+                            <Text style={styles.appCompany} numberOfLines={1}>{anyItem.company}</Text>
                         ) : null}
                     </View>
 
-                    {/* Status badge */}
-                    <View style={[styles.statusBadge, { backgroundColor: statusCfg.bg, borderColor: statusCfg.borderColor }]}>
-                        <Text style={[styles.statusText, { color: statusCfg.text }]}>
+                    <Badge
+                        className="rounded-lg border-transparent px-3.5 py-1.5"
+                        style={{ backgroundColor: statusCfg.bg }}
+                    >
+                        <UiText className="text-xs font-semibold" style={{ color: statusCfg.color }}>
                             {statusCfg.label}
-                        </Text>
-                    </View>
+                        </UiText>
+                    </Badge>
                 </View>
 
-                {/* Divider */}
-                <View style={styles.divider} />
-
-                {/* Bottom row: location + View Details */}
-                <View style={styles.cardBottom}>
-                    <View style={styles.locationRow}>
-                        <Ionicons name="location-outline" size={14} color="#9CA3AF" />
-                        <Text style={styles.locationText} numberOfLines={1}>
-                            {item.location || 'Location not specified'}
-                        </Text>
-                    </View>
-                    <View style={styles.cardActions}>
-                        <TouchableOpacity
-                            style={styles.messageIconBtn}
-                            activeOpacity={0.7}
-                            onPress={() => handleMessageEmployer(item)}
-                        >
-                            <Ionicons name="chatbubble-outline" size={16} color="#1972ca" />
-                        </TouchableOpacity>
-                        <TouchableOpacity activeOpacity={0.7} onPress={() => handleViewDetails(item)}>
-                            <Text style={styles.viewDetails}>View Details</Text>
-                        </TouchableOpacity>
-                    </View>
+                {/* Location */}
+                <View style={styles.appLocationRow}>
+                    <Ionicons name="location-sharp" size={18} color="#1972ca" />
+                    <Text style={styles.appLocationText} numberOfLines={1}>
+                        {item.location || 'Location not specified'}
+                    </Text>
                 </View>
+
+                {/* Job type + category */}
+                {(!!typeLabel || !!categoryLabel) && (
+                    <View style={styles.appChipsRow}>
+                        {!!typeLabel && (
+                            <View style={styles.appChip}>
+                                <Text style={styles.appChipText}>{typeLabel}</Text>
+                            </View>
+                        )}
+                        {!!categoryLabel && (
+                            <View style={styles.appChip}>
+                                <Text style={styles.appChipText} numberOfLines={1}>{categoryLabel}</Text>
+                            </View>
+                        )}
+                    </View>
+                )}
             </TouchableOpacity>
         );
     };
@@ -423,8 +349,8 @@ const ApplicationsScreen: React.FC<ApplicationsScreenProps> = ({ onViewApplicant
                         <Ionicons name="chevron-back" size={24} color="#1972ca" />
                     </TouchableOpacity>
                     <Text style={styles.headerTitle}>My Applications</Text>
-                    <TouchableOpacity style={styles.headerIconBtn} activeOpacity={0.7}>
-                        <Ionicons name="notifications-outline" size={24} color="#1F2937" />
+                    <TouchableOpacity style={styles.headerIconBtn} activeOpacity={0.7} onPress={() => navigation.navigate('Notifications')}>
+                        <NotificationBellIcon color="#1F2937" />
                     </TouchableOpacity>
                 </View>
             </View>
@@ -455,7 +381,10 @@ const ApplicationsScreen: React.FC<ApplicationsScreenProps> = ({ onViewApplicant
                         onPress={() => setActiveTab(tab)}
                         activeOpacity={0.8}
                     >
-                        <Text style={[styles.tabChipText, activeTab === tab && styles.activeTabChipText]}>
+                        <Text
+                            style={[styles.tabChipText, activeTab === tab && styles.activeTabChipText]}
+                            numberOfLines={1}
+                        >
                             {tab}
                         </Text>
                     </TouchableOpacity>
@@ -492,6 +421,89 @@ const ApplicationsScreen: React.FC<ApplicationsScreenProps> = ({ onViewApplicant
 };
 
 const styles = StyleSheet.create({
+    // ── Applied-job card ──
+    appCard: {
+        backgroundColor: '#FFFFFF',
+        borderRadius: 16,
+        padding: 16,
+        marginBottom: 14,
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.08,
+        shadowRadius: 6,
+        elevation: 3,
+    },
+    appTopRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+    },
+    appLogo: {
+        width: 50,
+        height: 50,
+        borderRadius: 12,
+    },
+    appLogoFallback: {
+        backgroundColor: '#1972ca',
+        justifyContent: 'center',
+        alignItems: 'center',
+    },
+    appLogoInitial: {
+        fontSize: 22,
+        fontWeight: '800',
+        color: '#FFFFFF',
+    },
+    appTitleBlock: {
+        flex: 1,
+    },
+    appTitle: {
+        fontSize: 17,
+        fontWeight: '700',
+        color: '#111827',
+    },
+    appCompany: {
+        fontSize: 13,
+        color: '#6B7280',
+        marginTop: 2,
+    },
+    appStatusPill: {
+        paddingHorizontal: 14,
+        paddingVertical: 6,
+        borderRadius: 8,
+    },
+    appStatusText: {
+        fontSize: 12,
+        fontWeight: '600',
+    },
+    appLocationRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        marginTop: 14,
+    },
+    appLocationText: {
+        flex: 1,
+        fontSize: 13,
+        color: '#6B7280',
+    },
+    appChipsRow: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: 10,
+        marginTop: 14,
+    },
+    appChip: {
+        backgroundColor: '#F1F3F5',
+        paddingHorizontal: 16,
+        paddingVertical: 8,
+        borderRadius: 8,
+    },
+    appChipText: {
+        fontSize: 13,
+        fontWeight: '500',
+        color: '#374151',
+    },
+
     container: {
         flex: 1,
         backgroundColor: '#F8FAFB',
@@ -543,24 +555,30 @@ const styles = StyleSheet.create({
     },
 
     // ── Tabs ──
+    // Fixed height so the horizontal ScrollView can't collapse or clip the chips
+    // on either platform.
     tabsContainer: {
         flexGrow: 0,
-        marginBottom: 10,
+        flexShrink: 0,
+        height: 48,
+        marginBottom: 6,
     },
     tabsScroll: {
         paddingHorizontal: 18,
         gap: 10,
-        paddingBottom: 2,
         alignItems: 'center',
     },
     tabChip: {
-        paddingHorizontal: 20,
-        paddingVertical: 9,
-        borderRadius: 20,
+        height: 38,
+        minWidth: 64,
+        paddingHorizontal: 18,
+        borderRadius: 19,
         backgroundColor: '#FFFFFF',
         borderWidth: 1,
         borderColor: '#E5E7EB',
-        // height: 40
+        justifyContent: 'center',
+        alignItems: 'center',
+        flexShrink: 0,
     },
     activeTabChip: {
         backgroundColor: '#1972ca',

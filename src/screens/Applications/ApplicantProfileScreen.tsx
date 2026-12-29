@@ -14,6 +14,7 @@ import {
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
+import { POPUP_BACKDROP, SHEET_RADIUS, popupModalProps } from '../../theme/popup';
 
 const { height: SCREEN_HEIGHT } = Dimensions.get('window');
 
@@ -91,7 +92,7 @@ const HireSheet = ({
     const avatarColor = AVATAR_COLORS[applicant.initials ?? ''] ?? '#9CA3AF';
 
     return (
-        <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+        <Modal visible={visible} {...popupModalProps} animationType="slide" onRequestClose={onClose}>
             <View style={hireStyles.overlay}>
                 <View style={hireStyles.sheet}>
                     {/* Handle */}
@@ -488,13 +489,13 @@ const ApplicantProfileScreen: React.FC<ApplicantProfileScreenProps> = ({
 const hireStyles = StyleSheet.create({
     overlay: {
         flex: 1,
-        backgroundColor: 'rgba(0,0,0,0.45)',
+        backgroundColor: POPUP_BACKDROP,
         justifyContent: 'flex-end',
     },
     sheet: {
         backgroundColor: '#FFFFFF',
-        borderTopLeftRadius: 28,
-        borderTopRightRadius: 28,
+        borderTopLeftRadius: SHEET_RADIUS,
+        borderTopRightRadius: SHEET_RADIUS,
         paddingHorizontal: 24,
         paddingTop: 14,
         paddingBottom: 30,

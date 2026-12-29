@@ -6,10 +6,11 @@ import {
     TouchableOpacity,
     Modal,
     Dimensions,
-    KeyboardAvoidingView,
-    Platform,
     ActivityIndicator,
 } from 'react-native';
+import { POPUP_BACKDROP, popupModalProps } from '../theme/popup';
+import { Button } from '@/components/ui/button';
+import { Text as UiText } from '@/components/ui/text';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, { FadeInUp } from 'react-native-reanimated';
 
@@ -54,14 +55,12 @@ const ApplyModal: React.FC<ApplyModalProps> = ({
     return (
         <Modal
             visible={visible}
-            transparent
+            {...popupModalProps}
+            navigationBarTranslucent
             animationType="fade"
             onRequestClose={onClose}
         >
-            <KeyboardAvoidingView
-                behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-                style={styles.modalBg}
-            >
+            <View style={styles.modalBg}>
                 <TouchableOpacity
                     style={styles.backdrop}
                     activeOpacity={1}
@@ -84,8 +83,9 @@ const ApplyModal: React.FC<ApplyModalProps> = ({
 
                         <Text style={styles.label}>Application Type</Text>
                         <View style={styles.toggleRow}>
-                            <TouchableOpacity
-                                style={[styles.toggleBtn, appType === 'professional' && styles.toggleBtnActive]}
+                            <Button
+                                variant={appType === 'professional' ? 'default' : 'outline'}
+                                className="h-12 flex-1 rounded-xl"
                                 onPress={() => setAppType('professional')}
                             >
                                 <Ionicons
@@ -93,11 +93,12 @@ const ApplyModal: React.FC<ApplyModalProps> = ({
                                     size={20}
                                     color={appType === 'professional' ? '#FFF' : '#64748B'}
                                 />
-                                <Text style={[styles.toggleText, appType === 'professional' && styles.toggleTextActive]}>Professional</Text>
-                            </TouchableOpacity>
+                                <UiText className="font-semibold">Professional</UiText>
+                            </Button>
 
-                            <TouchableOpacity
-                                style={[styles.toggleBtn, appType === 'apprentice' && styles.toggleBtnActive]}
+                            <Button
+                                variant={appType === 'apprentice' ? 'default' : 'outline'}
+                                className="h-12 flex-1 rounded-xl"
                                 onPress={() => setAppType('apprentice')}
                             >
                                 <Ionicons
@@ -105,12 +106,13 @@ const ApplyModal: React.FC<ApplyModalProps> = ({
                                     size={20}
                                     color={appType === 'apprentice' ? '#FFF' : '#64748B'}
                                 />
-                                <Text style={[styles.toggleText, appType === 'apprentice' && styles.toggleTextActive]}>Apprentice</Text>
-                            </TouchableOpacity>
+                                <UiText className="font-semibold">Apprentice</UiText>
+                            </Button>
                         </View>
 
-                        <TouchableOpacity
-                            style={[styles.submitBtn, loading && styles.submitBtnDisabled]}
+                        <Button
+                            size="lg"
+                            className="h-14 rounded-2xl"
                             onPress={handleSubmit}
                             disabled={loading}
                         >
@@ -118,14 +120,14 @@ const ApplyModal: React.FC<ApplyModalProps> = ({
                                 <ActivityIndicator color="#FFF" />
                             ) : (
                                 <>
-                                    <Text style={styles.submitBtnText}>Submit Application</Text>
-                                    <Ionicons name="send" size={18} color="#FFF" style={{ marginLeft: 8 }} />
+                                    <UiText className="text-base font-bold">Submit Application</UiText>
+                                    <Ionicons name="send" size={18} color="#FFF" />
                                 </>
                             )}
-                        </TouchableOpacity>
+                        </Button>
                     </View>
                 </Animated.View>
-            </KeyboardAvoidingView>
+            </View>
         </Modal>
     );
 };
@@ -138,18 +140,14 @@ const styles = StyleSheet.create({
     },
     backdrop: {
         ...StyleSheet.absoluteFill,
-        backgroundColor: 'rgba(15, 23, 42, 0.6)',
+        backgroundColor: POPUP_BACKDROP,
     },
+    // No shadow/elevation: they render differently on iOS vs Android.
     modalContent: {
         width: SCREEN_WIDTH * 0.9,
         backgroundColor: '#FFFFFF',
         borderRadius: 24,
         overflow: 'hidden',
-        elevation: 20,
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 10 },
-        shadowOpacity: 0.25,
-        shadowRadius: 15,
     },
     header: {
         flexDirection: 'row',

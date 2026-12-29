@@ -30,9 +30,16 @@ export const registerForPushNotificationsAsync = async (): Promise<string | null
     }
 
     if (Platform.OS === 'android') {
+        // HIGH importance is what makes Android show the notification as a
+        // heads-up banner on screen, not just a silent entry in the shade.
+        // (Android keeps a channel's importance once created on a device, so this
+        // applies to fresh installs; existing installs can change it in system
+        // settings or by reinstalling.)
         await Notifications.setNotificationChannelAsync('default', {
             name: 'default',
-            importance: Notifications.AndroidImportance.DEFAULT,
+            importance: Notifications.AndroidImportance.HIGH,
+            vibrationPattern: [0, 250, 250, 250],
+            sound: 'default',
         });
     }
 
@@ -114,21 +121,50 @@ export const registerBackgroundNotificationTask = async (): Promise<void> => {
 export const registerChatNotificationTapHandler = (): (() => void) => {
     const subscription = Notifications.addNotificationResponseReceivedListener((response) => {
         const data: any = response.notification.request.content.data;
-        if (!data || data.type !== 'chat_message' || !data.conversationId) return;
+        if (!data) return;
+
+        const isChat = data.type === 'chat_message' && !!data.conversationId;
+        // Everything that is not a chat message (e.g. 'application_received',
+        // sent to an employer when someone applies) opens the notifications page.
+        const isGeneral = !isChat && !!data.type;
+        if (!isChat && !isGeneral) return;
 
         const navigate = () => {
             if (!navigationRef.isReady()) return;
-            navigationRef.navigate('App', {
-                screen: 'ChatConversation',
-                params: {
-                    conversationId: data.conversationId,
-                    jobId: data.jobId,
-                    jobTitle: data.jobTitle,
-                    otherUserId: data.otherUserId,
-                    otherUserName: data.otherUserName,
-                    otherUserPhoto: data.otherUserPhoto,
-                },
-            } as never);
+            if (isChat) {
+                navigationRef.navigate('App', {
+                    screen: 'ChatConversation',
+                    params: {
+                        conversationId: data.conversationId,
+                        jobId: data.jobId,
+                        jobTitle: data.jobTitle,
+                        otherUserId: data.otherUserId,
+                        otherUserName: data.otherUserName,
+                        otherUserPhoto: data.otherUserPhoto,
+                    },
+                } as never);
+            } else if (data.jobId || data.job_id) {
+                // A push about a job (e.g. an application): open that job.
+                const jobId = String(data.jobId || data.job_id);
+                import('../utils/jobMapping')
+                    .then(({ loadJobForDetails }) => loadJobForDetails(jobId))
+                    .then((job) => {
+                        if (!navigationRef.isReady()) return;
+                        if (job) {
+                            navigationRef.navigate('App', {
+                                screen: 'JobDetails',
+                                params: { job },
+                            } as never);
+                        } else {
+                            navigationRef.navigate('App', { screen: 'Notifications' } as never);
+                        }
+                    })
+                    .catch(() => {
+                        navigationRef.navigate('App', { screen: 'Notifications' } as never);
+                    });
+            } else {
+                navigationRef.navigate('App', { screen: 'Notifications' } as never);
+            }
         };
 
         if (navigationRef.isReady()) {

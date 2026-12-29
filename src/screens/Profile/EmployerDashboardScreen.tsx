@@ -14,8 +14,15 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
-import authService from '../../services/authService';
 import jobService, { Job } from '../../services/jobService';
+import {
+    currentUserId,
+    loadEmployerJobs,
+    saveEmployerJobs,
+} from '../../services/employerJobsCache';
+import { Badge } from '@/components/ui/badge';
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { Text as UiText } from '@/components/ui/text';
 import Header from '../../components/Header';
 
 // Turns a created_at timestamp into "2 days ago" / "1 month ago" style text
@@ -63,12 +70,33 @@ const EmployerDashboardScreen: React.FC = () => {
         );
     });
 
+    // Open from the saved copy when there is one (no loading, no network). Only
+    // download when nothing is saved yet - the first time, or after a job was
+    // posted/edited - or when the user pulls to refresh.
     useFocusEffect(
         React.useCallback(() => {
-            fetchEmployerData();
+            loadSavedOrFetch();
             return () => {};
         }, [])
     );
+
+    const loadSavedOrFetch = async () => {
+        const userId = await currentUserId();
+        if (!userId) {
+            setLoading(false);
+            return;
+        }
+
+        const saved = await loadEmployerJobs(userId);
+        if (saved) {
+            setJobs(saved.jobs);
+            setApplicantsByJob(saved.applicantsByJob);
+            setLoading(false);
+            return;
+        }
+
+        await fetchEmployerData();
+    };
 
     const handlePostJob = () => {
         navigation.navigate('CreateJob');
@@ -77,13 +105,14 @@ const EmployerDashboardScreen: React.FC = () => {
     const fetchEmployerData = async (isRefreshing = false) => {
         try {
             if (!isRefreshing) setLoading(true);
-            const user = await authService.getUser();
-            if (!user) return;
+            // The user id comes from the stored login token - no network call.
+            const userId = await currentUserId();
+            if (!userId) return;
 
             // In a real app, we'd fetch jobs posted by THIS employer
             // For now, we filter existing jobs or show an empty state
             const allJobs = await jobService.getJobs();
-            const myJobs = allJobs.filter(j => j.employer_id === user.id);
+            const myJobs = allJobs.filter(j => j.employer_id === userId);
             setJobs(myJobs);
 
             // Fetch each job's applicants in parallel so the "New Applicants" row can render
@@ -93,7 +122,11 @@ const EmployerDashboardScreen: React.FC = () => {
                     return [job.id, applicants] as const;
                 })
             );
-            setApplicantsByJob(Object.fromEntries(applicantsEntries));
+            const byJob = Object.fromEntries(applicantsEntries);
+            setApplicantsByJob(byJob);
+
+            // Keep this copy so the next time the screen opens it needs no loading.
+            await saveEmployerJobs(userId, { jobs: myJobs, applicantsByJob: byJob });
         } catch (error) {
             console.error('Error fetching employer data:', error);
         } finally {
@@ -106,18 +139,6 @@ const EmployerDashboardScreen: React.FC = () => {
         await fetchEmployerData(true);
         setRefreshing(false);
     }, []);
-
-    const handleJobOptions = (job: Job) => {
-        Alert.alert(
-            'Manage Job',
-            `What would you like to do with "${job.position_vacant}"?`,
-            [
-                { text: 'Cancel', style: 'cancel' },
-                { text: 'Edit', onPress: () => navigation.navigate('CreateJob', { jobToEdit: job }) },
-                { text: 'Delete', style: 'destructive', onPress: () => confirmDeleteJob(job) }
-            ]
-        );
-    };
 
     const confirmDeleteJob = (job: Job) => {
         Alert.alert(
@@ -134,7 +155,15 @@ const EmployerDashboardScreen: React.FC = () => {
         try {
             setLoading(true);
             await jobService.deleteJob(jobId);
-            setJobs(prev => prev.filter(j => j.id !== jobId));
+            const remaining = jobs.filter(j => j.id !== jobId);
+            setJobs(remaining);
+
+            // keep the saved copy in step with the deletion
+            const userId = await currentUserId();
+            if (userId) {
+                const { [jobId]: _removed, ...restApplicants } = applicantsByJob;
+                await saveEmployerJobs(userId, { jobs: remaining, applicantsByJob: restApplicants });
+            }
             Alert.alert('Success', 'Job deleted successfully.');
         } catch (error: any) {
             Alert.alert('Error', error || 'Failed to delete job.');
@@ -143,99 +172,127 @@ const EmployerDashboardScreen: React.FC = () => {
         }
     };
 
-    // Same mapping DashboardScreen uses to turn a raw backend Job into the
-    // shape JobDetailsScreen expects - so tapping an employer's own listing
-    // opens the identical detail view a job seeker would see on Dashboard.
-    // employer_id (snake_case) is kept alongside employerId because
-    // JobDetailsScreen's isJobPoster check reads job.employer_id specifically.
-    const mapJobForDetails = (job: Job) => ({
-        id: job.id,
-        title: (job as any).title || job.position_vacant || job.category || 'Professional Trade',
-        company: job.users?.full_name || 'Private Employer',
-        location: job.location || 'Not specified',
-        salary: job.salary || 'Competitive',
-        type: job.job_type || 'Full-time',
-        description: job.description,
-        category: job.category,
-        email: job.users?.email || '',
-        phone: job.users?.profiles?.phone_number || '',
-        postedAt: job.created_at,
-        imageUrl: job.image_url || job.job_image,
-        requirements: job.qualifications ? job.qualifications.split(',') : [],
-        employerId: job.employer_id,
-        employer_id: job.employer_id,
-    });
+    const openApplicants = (job: Job) => {
+        navigation.navigate('JobApplicants', {
+            jobId: job.id,
+            jobTitle: (job as any).title || job.position_vacant || 'Job',
+        });
+    };
+
+    const formatJobType = (type?: string) =>
+        String(type || '')
+            .split('-')
+            .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+            .join('-');
 
     const renderJobItem = ({ item }: { item: Job }) => {
-        const mapped = mapJobForDetails(item);
+        const title = (item as any).title || item.position_vacant || item.category || 'Professional Trade';
         const applicants = applicantsByJob[item.id] || [];
+        const isOpen = item.is_active !== false;
+        const MAX_AVATARS = 5;
 
         return (
             <TouchableOpacity
                 style={styles.jobCard}
                 activeOpacity={0.9}
-                onPress={() => navigation.navigate('JobDetails', { job: mapped })}
+                onPress={() => openApplicants(item)}
             >
-                <View style={styles.imageContainer}>
-                    {mapped.imageUrl ? (
-                        <Image source={{ uri: mapped.imageUrl }} style={styles.jobImage} />
-                    ) : (
-                        <View style={[styles.jobImage, styles.placeholderImage]}>
-                            <Ionicons name="image-outline" size={26} color="#9BA4B1" />
-                        </View>
-                    )}
+                {/* Title + counters */}
+                <View style={styles.cardTopRow}>
+                    <Text style={styles.jobTitle} numberOfLines={2}>{title}</Text>
+                    <View style={styles.pillsRow}>
+                        <Badge className="border-transparent bg-[#F1EFE9] px-2.5 py-1">
+                            <UiText className="text-xs font-semibold text-gray-600">
+                                {applicants.length} applicant{applicants.length !== 1 ? 's' : ''}
+                            </UiText>
+                        </Badge>
+                        <Badge className={isOpen ? 'border-transparent px-3 py-1' : 'border-transparent bg-gray-200 px-3 py-1'}>
+                            <UiText className={isOpen ? 'text-xs font-bold' : 'text-xs font-bold text-gray-500'}>
+                                {isOpen ? 'open' : 'closed'}
+                            </UiText>
+                        </Badge>
+                    </View>
                 </View>
 
-                <View style={styles.cardBody}>
-                    <View style={styles.cardBodyTopRow}>
-                        <Text style={styles.jobTitle} numberOfLines={1}>{mapped.title}</Text>
-                        <TouchableOpacity onPress={() => handleJobOptions(item)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                            <Ionicons name="ellipsis-vertical" size={14} color="#9CA3AF" />
-                        </TouchableOpacity>
+                {/* Key facts */}
+                <View style={styles.statsRow}>
+                    <View style={styles.statCol}>
+                        <Text style={styles.statLabel}>type</Text>
+                        <Text style={styles.statValue} numberOfLines={1}>{formatJobType(item.job_type) || '-'}</Text>
                     </View>
+                    <View style={styles.statCol}>
+                        <Text style={styles.statLabel}>salary</Text>
+                        <Text style={styles.statValue} numberOfLines={1}>{item.salary || '-'}</Text>
+                    </View>
+                    <View style={styles.statCol}>
+                        <Text style={styles.statLabel}>category</Text>
+                        <Text style={styles.statValue} numberOfLines={1}>{item.category || '-'}</Text>
+                    </View>
+                </View>
 
-                    {item.category ? (
-                        <Text style={styles.categoryLine} numberOfLines={1}>{item.category}</Text>
-                    ) : null}
-                    <Text style={styles.postedDate} numberOfLines={1}>Posted {getRelativeTime(item.created_at)}</Text>
+                <View style={styles.cardDivider} />
 
-                    <View style={styles.applicantsRow}>
-                        <View style={[styles.applicantsPill, applicants.length === 0 && styles.applicantsPillEmpty]}>
-                            <Ionicons name="people" size={12} color={applicants.length > 0 ? '#1972ca' : '#9CA3AF'} />
-                            <Text style={[styles.applicantsPillText, applicants.length === 0 && styles.applicantsPillTextEmpty]}>
-                                {applicants.length} New Applicant{applicants.length !== 1 ? 's' : ''}
-                            </Text>
-                        </View>
-                        {applicants.length > 0 && (
+                {/* Applicants + actions */}
+                <View style={styles.bottomRow}>
+                    <View style={styles.applicantsBlock}>
+                        <Text style={styles.statLabel}>applicants</Text>
+                        {applicants.length === 0 ? (
+                            <Text style={styles.noApplicantsText}>No applicants yet</Text>
+                        ) : (
                             <View style={styles.avatarStack}>
-                                {applicants.slice(0, 3).map((app, idx) => {
-                                    // Verified against the live backend: the applicant's
-                                    // account info is nested under `users` on the
-                                    // application record (see jobService.getJobApplicants).
+                                {applicants.slice(0, MAX_AVATARS).map((app, idx) => {
+                                    // The applicant's account info is nested under `users`
+                                    // on the application record (see jobService.getJobApplicants).
                                     const photo = app.users?.profiles?.profile_image_url;
                                     const name = app.users?.full_name || 'A';
                                     return (
-                                        <View
+                                        <Avatar
                                             key={app.id || app._id || idx}
-                                            style={[styles.avatarStackItem, idx > 0 && styles.avatarOverlap]}
+                                            alt={name}
+                                            className={`size-9 border-2 border-white ${idx > 0 ? '-ml-2.5' : ''}`}
                                         >
-                                            {photo ? (
-                                                <Image source={{ uri: photo }} style={styles.avatarStackImage} />
-                                            ) : (
-                                                <Text style={styles.avatarStackInitial}>{name.charAt(0).toUpperCase()}</Text>
-                                            )}
-                                        </View>
+                                            {photo ? <AvatarImage source={{ uri: photo }} /> : null}
+                                            <AvatarFallback className="bg-primary">
+                                                <UiText className="text-[13px] font-bold text-white">
+                                                    {name.charAt(0).toUpperCase()}
+                                                </UiText>
+                                            </AvatarFallback>
+                                        </Avatar>
                                     );
                                 })}
-                                {applicants.length > 3 && (
+                                {applicants.length > MAX_AVATARS && (
                                     <View style={[styles.avatarStackItem, styles.avatarOverlap, styles.avatarStackMore]}>
                                         <Text style={[styles.avatarStackInitial, styles.avatarStackMoreText]}>
-                                            +{applicants.length - 3}
+                                            +{applicants.length - MAX_AVATARS}
                                         </Text>
                                     </View>
                                 )}
                             </View>
                         )}
+                    </View>
+
+                    <View style={styles.actionsRow}>
+                        <TouchableOpacity
+                            onPress={() => confirmDeleteJob(item)}
+                            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                            accessibilityLabel="Delete job"
+                        >
+                            <Ionicons name="trash-outline" size={20} color="#EF4444" />
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                            onPress={() => navigation.navigate('CreateJob', { jobToEdit: item })}
+                            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                            accessibilityLabel="Edit job"
+                        >
+                            <Ionicons name="create-outline" size={20} color="#334155" />
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                            onPress={() => openApplicants(item)}
+                            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                            accessibilityLabel="View applicants"
+                        >
+                            <Ionicons name="arrow-forward" size={20} color="#334155" />
+                        </TouchableOpacity>
                     </View>
                 </View>
             </TouchableOpacity>
@@ -346,104 +403,120 @@ const styles = StyleSheet.create({
         color: '#111827',
         marginBottom: 14,
     },
-    // Compact list row, same pattern as SavedScreen.tsx: small fixed-size
-    // thumbnail, center-aligned single-column details, no stretching.
+    // My Listings card: title + counters on top, key facts, then the people who
+    // applied with edit / delete / open-applicants actions along the bottom.
     jobCard: {
-        flexDirection: 'row',
-        alignItems: 'center',
         backgroundColor: '#FFFFFF',
-        borderRadius: 18,
-        padding: 16,
+        borderRadius: 20,
+        padding: 18,
         marginBottom: 14,
         borderWidth: 1,
-        borderColor: '#F1F5F9',
+        borderColor: '#EEF1F5',
         shadowColor: '#000',
         shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.06,
-        shadowRadius: 6,
-        elevation: 2,
+        shadowOpacity: 0.07,
+        shadowRadius: 8,
+        elevation: 3,
     },
-    imageContainer: {
-        width: 88,
-        height: 88,
-        borderRadius: 16,
-        overflow: 'hidden',
-        marginRight: 16,
-        position: 'relative',
-    },
-    jobImage: {
-        width: '100%',
-        height: '100%',
-        resizeMode: 'cover',
-    },
-    placeholderImage: {
-        backgroundColor: '#F1F5F9',
-        justifyContent: 'center',
-        alignItems: 'center',
-    },
-    cardBody: {
-        flex: 1,
-    },
-    cardBodyTopRow: {
+    cardTopRow: {
         flexDirection: 'row',
-        alignItems: 'center',
+        alignItems: 'flex-start',
         justifyContent: 'space-between',
-        gap: 8,
+        gap: 10,
     },
     jobTitle: {
         flex: 1,
-        fontSize: 17,
-        fontWeight: 'bold',
+        fontSize: 22,
+        fontWeight: '800',
         color: '#111827',
     },
-    categoryLine: {
-        fontSize: 13,
-        fontWeight: '600',
-        color: '#64748B',
-        marginTop: 4,
+    pillsRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        marginTop: 2,
     },
-    postedDate: {
+    countPill: {
+        backgroundColor: '#F1EFE9',
+        paddingHorizontal: 10,
+        paddingVertical: 5,
+        borderRadius: 14,
+    },
+    countPillText: {
         fontSize: 12,
+        fontWeight: '600',
+        color: '#4B5563',
+    },
+    statusPill: {
+        backgroundColor: '#1972ca',
+        paddingHorizontal: 11,
+        paddingVertical: 5,
+        borderRadius: 14,
+    },
+    statusPillClosed: {
+        backgroundColor: '#E5E7EB',
+    },
+    statusPillText: {
+        fontSize: 12,
+        fontWeight: '700',
+        color: '#FFFFFF',
+    },
+    statusPillTextClosed: {
+        color: '#6B7280',
+    },
+    statsRow: {
+        flexDirection: 'row',
+        marginTop: 16,
+        gap: 12,
+    },
+    statCol: {
+        flex: 1,
+    },
+    statLabel: {
+        fontSize: 11,
+        color: '#9CA3AF',
+        marginBottom: 3,
+    },
+    statValue: {
+        fontSize: 15,
+        fontWeight: '700',
+        color: '#111827',
+    },
+    cardDivider: {
+        height: 1,
+        backgroundColor: '#EEF1F5',
+        marginTop: 16,
+        marginBottom: 12,
+    },
+    bottomRow: {
+        flexDirection: 'row',
+        alignItems: 'flex-end',
+        justifyContent: 'space-between',
+        gap: 12,
+    },
+    applicantsBlock: {
+        flex: 1,
+    },
+    noApplicantsText: {
+        fontSize: 13,
         color: '#9CA3AF',
         marginTop: 2,
     },
-    applicantsRow: {
+    actionsRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        marginTop: 9,
-        gap: 6,
-    },
-    applicantsPill: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        backgroundColor: '#EBF4FF',
-        paddingHorizontal: 10,
-        paddingVertical: 5,
-        borderRadius: 13,
-        gap: 4,
-    },
-    // Neutral/gray variant for zero applicants, so a job with a genuine new
-    // applicant (blue) visibly stands out from one with none.
-    applicantsPillEmpty: {
-        backgroundColor: '#F3F4F6',
-    },
-    applicantsPillText: {
-        fontSize: 12,
-        fontWeight: '700',
-        color: '#1972ca',
-    },
-    applicantsPillTextEmpty: {
-        color: '#9CA3AF',
+        gap: 18,
+        paddingBottom: 6,
     },
     avatarStack: {
         flexDirection: 'row',
-        marginLeft: 2,
+        alignItems: 'center',
     },
     avatarStackItem: {
-        width: 24,
-        height: 24,
-        borderRadius: 12,
-        borderWidth: 1.5,
+        width: 36,
+        height: 36,
+        borderRadius: 18,
+        borderWidth: 2,
         borderColor: '#FFFFFF',
         backgroundColor: '#1972ca',
         justifyContent: 'center',
@@ -451,14 +524,14 @@ const styles = StyleSheet.create({
         overflow: 'hidden',
     },
     avatarOverlap: {
-        marginLeft: -8,
+        marginLeft: -10,
     },
     avatarStackImage: {
         width: '100%',
         height: '100%',
     },
     avatarStackInitial: {
-        fontSize: 9,
+        fontSize: 13,
         color: '#FFFFFF',
         fontWeight: '700',
     },
