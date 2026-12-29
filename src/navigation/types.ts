@@ -36,6 +36,7 @@ export type ChatConversationParams = {
 
 export type AppStackParamList = {
     Splash: undefined;
+    Onboarding: undefined;
     MainTabs: { screen?: keyof MainTabParamList } | undefined;
     Notifications: undefined;
     Settings: undefined;
