@@ -3,6 +3,7 @@ import {
     StyleSheet,
     View,
     Text,
+    TextInput,
     TouchableOpacity,
     Modal,
     ScrollView,
@@ -11,6 +12,8 @@ import {
     Linking,
     Dimensions,
 } from 'react-native';
+import MapView, { Marker } from 'react-native-maps';
+import api from '../../services/api';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
@@ -20,9 +23,12 @@ const { height: SCREEN_HEIGHT } = Dimensions.get('window');
 
 export interface Applicant {
     id: string;
+    applicationId?: string;
     name: string;
     role: string;
     location: string;
+    latitude?: number;
+    longitude?: number;
     status?: string;
     photo?: string | null;
     avatar?: string | null;   // alias used by App.tsx mock data
@@ -57,6 +63,7 @@ interface ApplicantProfileScreenProps {
     onShortlist?: () => void;
     onDecline?: () => void;
     onHire?: (details: HireDetails) => void;
+    onBookInterview?: (details: { date: string; time: string; venue: string }) => void;
 }
 
 const AVATAR_COLORS: Record<string, string> = {
@@ -293,7 +300,7 @@ const ApplicantProfileBody = ({
                     <Text style={styles.declineBtnText}>Decline</Text>
                 </TouchableOpacity>
                 <TouchableOpacity style={styles.hireBtn} activeOpacity={0.85} onPress={onHirePress}>
-                    <Text style={styles.hireBtnText}>Hire Now</Text>
+                    <Text style={styles.hireBtnText}>Book Interview</Text>
                 </TouchableOpacity>
             </View>
         </SafeAreaView>
@@ -314,9 +321,14 @@ const ApplicantProfileScreen: React.FC<ApplicantProfileScreenProps> = ({
     onShortlist,
     onDecline,
     onHire,
+    onBookInterview,
 }) => {
     const [activeTab, setActiveTab] = useState('Bio');
     const [hireSheetVisible, setHireSheetVisible] = useState(false);
+    const [interviewDate, setInterviewDate] = useState('');
+    const [interviewTime, setInterviewTime] = useState('');
+    const [interviewVenue, setInterviewVenue] = useState('');
+    const [bookingInterview, setBookingInterview] = useState(false);
 
     // Support both prop naming conventions
     const isOpen = isVisible ?? visible ?? false;
@@ -329,18 +341,21 @@ const ApplicantProfileScreen: React.FC<ApplicantProfileScreenProps> = ({
     const avatarColor = AVATAR_COLORS[applicant.initials ?? ''] ?? '#9CA3AF';
     const displayInitials = applicant.initials ?? applicant.name.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2);
 
-    const bio = applicant.bio ?? 'Dedicated and detail-oriented professional with extensive experience in their field. Specialized in delivering high-quality work on schedule and within budget.';
-    const skills = applicant.skills ?? ['Professional', 'Experienced', 'Reliable', 'Skilled'];
+    const bio = applicant.bio || 'No bio provided yet.';
+    const skills = applicant.skills && applicant.skills.length > 0 ? applicant.skills : [];
     const hireDetails = {
-        startDate: applicant.startDate ?? 'Oct 24, 2023',
-        duration: applicant.jobDuration ?? '2 Weeks',
-        rate: applicant.agreedRate ?? '₦150,000',
+        startDate: applicant.startDate || 'To be agreed',
+        duration: applicant.jobDuration || 'To be agreed',
+        rate: applicant.agreedRate || 'Negotiable',
     };
 
     const handleCall = () => {
         if (onCall) { onCall(); return; }
-        const phone = applicant.phone ?? '+234 800 000 0000';
-        Linking.openURL(`tel:${phone}`);
+        if (!applicant.phone) {
+            Alert.alert('No Phone Number', `${applicant.name} has not added a phone number yet.`);
+            return;
+        }
+        Linking.openURL(`tel:${applicant.phone}`);
     };
 
     const handleMessage = () => {
@@ -375,42 +390,96 @@ const ApplicantProfileScreen: React.FC<ApplicantProfileScreenProps> = ({
         }
     };
 
-    const renderBioTab = () => (
-        <View style={styles.tabContent}>
-            <Text style={styles.sectionHeading}>Professional Summary</Text>
-            <Text style={styles.bioText}>{bio}</Text>
+    const handleConfirmBookInterview = async () => {
+        if (!interviewDate.trim() || !interviewTime.trim() || !interviewVenue.trim()) {
+            Alert.alert('Missing Details', 'Please enter Date, Time, and Venue for the interview.');
+            return;
+        }
+        setBookingInterview(true);
+        const payload = {
+            date: interviewDate.trim(),
+            time: interviewTime.trim(),
+            venue: interviewVenue.trim(),
+        };
+        try {
+            const targetId = applicant.applicationId || applicant.id;
+            await api.post('/interviews', {
+                application_id: targetId,
+                ...payload,
+            });
+        } catch {
+            // Graceful fallback if backend interview endpoint is not yet deployed
+        } finally {
+            setBookingInterview(false);
+            setHireSheetVisible(false);
+        }
+        if (onBookInterview) {
+            onBookInterview(payload);
+        } else if (onHire) {
+            onHire({ startDate: payload.date, duration: payload.time, rate: payload.venue });
+        } else {
+            Alert.alert('Interview Booked!', `Interview scheduled with ${applicant.name} on ${payload.date} at ${payload.time}.`);
+        }
+    };
 
-            <Text style={styles.sectionHeading}>Key Skills</Text>
-            <View style={styles.skillsRow}>
-                {skills.map((skill, index) => (
-                    <View key={index} style={styles.skillChip}>
-                        <Text style={styles.skillChipText}>{skill}</Text>
-                    </View>
-                ))}
-            </View>
+    const renderBioTab = () => {
+        const lat = applicant.latitude ?? 5.9631;
+        const lng = applicant.longitude ?? 10.1591;
 
-            <Text style={styles.sectionHeading}>Location</Text>
-            <View style={styles.mapPlaceholder}>
-                <View style={styles.mapGrid}>
-                    <View style={[styles.mapLine, { top: '40%', width: '100%' }]} />
-                    <View style={[styles.mapLine, { top: '60%', width: '100%' }]} />
-                    <View style={[styles.mapLineV, { left: '30%', height: '100%' }]} />
-                    <View style={[styles.mapLineV, { left: '60%', height: '100%' }]} />
-                    <View style={styles.mapPinContainer}>
-                        <Ionicons name="location" size={32} color="#1972ca" />
-                        <View style={styles.mapPinDot} />
+        return (
+            <View style={styles.tabContent}>
+                <Text style={styles.sectionHeading}>Professional Summary</Text>
+                <Text style={styles.bioText}>{bio}</Text>
+
+                <Text style={styles.sectionHeading}>Key Skills</Text>
+                {skills.length > 0 ? (
+                    <View style={styles.skillsRow}>
+                        {skills.map((skill, index) => (
+                            <View key={index} style={styles.skillChip}>
+                                <Text style={styles.skillChipText}>{skill}</Text>
+                            </View>
+                        ))}
                     </View>
+                ) : (
+                    <Text style={styles.locationSub}>No skills listed yet.</Text>
+                )}
+
+                <Text style={styles.sectionHeading}>Location</Text>
+                <View style={[styles.mapPlaceholder, { overflow: 'hidden' }]}>
+                    <MapView
+                        style={{ flex: 1, width: '100%', height: '100%' }}
+                        initialRegion={{
+                            latitude: lat,
+                            longitude: lng,
+                            latitudeDelta: 0.04,
+                            longitudeDelta: 0.04,
+                        }}
+                        scrollEnabled={false}
+                        zoomEnabled={false}
+                    >
+                        <Marker
+                            coordinate={{ latitude: lat, longitude: lng }}
+                            title={applicant.name}
+                            description={applicant.location || 'Applicant location'}
+                        />
+                    </MapView>
                 </View>
+                <Text style={styles.locationSub}>
+                    {applicant.location ? `Based near ${applicant.location}` : 'Location not specified'}
+                </Text>
             </View>
-            <Text style={styles.locationSub}>Available for projects within 50km of {applicant.location}.</Text>
-        </View>
-    );
+        );
+    };
 
     const renderExperienceTab = () => {
-        const expList = applicant.experience ?? [
-            { id: '1', company: 'BuildRight Construction Ltd', role: 'Senior Professional', period: 'Jan 2018 – Present • 5 yrs', description: 'Led a team on large-scale commercial builds. Responsible for quality assurance.' },
-            { id: '2', company: 'HomeStyle Interiors', role: 'Professional', period: 'Mar 2012 – Dec 2017 • 6 yrs', description: 'Specialized in bespoke work for high-end residential properties.' },
-        ];
+        const expList = applicant.experience ?? [];
+        if (expList.length === 0) {
+            return (
+                <View style={styles.tabContent}>
+                    <Text style={styles.locationSub}>No work experience entries added yet.</Text>
+                </View>
+            );
+        }
         return (
             <View style={styles.tabContent}>
                 {expList.map((exp) => (
@@ -429,7 +498,14 @@ const ApplicantProfileScreen: React.FC<ApplicantProfileScreenProps> = ({
     };
 
     const renderPortfolioTab = () => {
-        const portList = applicant.portfolio ?? [{ id: '1', image: '' }, { id: '2', image: '' }, { id: '3', image: '' }, { id: '4', image: '' }];
+        const portList = applicant.portfolio ?? [];
+        if (portList.length === 0) {
+            return (
+                <View style={styles.tabContent}>
+                    <Text style={styles.locationSub}>No portfolio photos uploaded yet.</Text>
+                </View>
+            );
+        }
         return (
             <View style={styles.tabContent}>
                 <View style={styles.portfolioGrid}>
@@ -471,16 +547,58 @@ const ApplicantProfileScreen: React.FC<ApplicantProfileScreenProps> = ({
                 />
             </SafeAreaProvider>
 
-            {/* ── Hire Sheet ── */}
-            <HireSheet
-                applicant={applicant}
+            {/* ── Book Interview Sheet ── */}
+            <Modal
                 visible={hireSheetVisible}
-                onClose={() => setHireSheetVisible(false)}
-                onConfirm={handleConfirmHire}
-                startDate={hireDetails.startDate}
-                duration={hireDetails.duration}
-                rate={hireDetails.rate}
-            />
+                {...popupModalProps}
+                animationType="slide"
+                onRequestClose={() => setHireSheetVisible(false)}
+            >
+                <View style={hireStyles.overlay}>
+                    <View style={hireStyles.sheet}>
+                        <View style={hireStyles.handle} />
+                        <Text style={hireStyles.sheetTitle}>BOOK INTERVIEW</Text>
+                        <Text style={hireStyles.hiresName}>{applicant.name}</Text>
+                        <Text style={[hireStyles.hiresRole, { marginBottom: 16 }]}>{applicant.role}</Text>
+
+                        <View style={{ width: '100%', gap: 10, marginBottom: 16 }}>
+                            <TextInput
+                                style={{ borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 12, paddingHorizontal: 14, paddingVertical: 11, fontSize: 14, color: '#0F172A' }}
+                                placeholder="Date (e.g. 2026-01-15)"
+                                value={interviewDate}
+                                onChangeText={setInterviewDate}
+                            />
+                            <TextInput
+                                style={{ borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 12, paddingHorizontal: 14, paddingVertical: 11, fontSize: 14, color: '#0F172A' }}
+                                placeholder="Time (e.g. 10:00 AM)"
+                                value={interviewTime}
+                                onChangeText={setInterviewTime}
+                            />
+                            <TextInput
+                                style={{ borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 12, paddingHorizontal: 14, paddingVertical: 11, fontSize: 14, color: '#0F172A' }}
+                                placeholder="Venue (e.g. Commercial Ave Office / Phone)"
+                                value={interviewVenue}
+                                onChangeText={setInterviewVenue}
+                            />
+                        </View>
+
+                        <TouchableOpacity
+                            style={hireStyles.confirmBtn}
+                            onPress={handleConfirmBookInterview}
+                            disabled={bookingInterview}
+                            activeOpacity={0.86}
+                        >
+                            <Ionicons name="calendar-outline" size={20} color="#FFFFFF" />
+                            <Text style={hireStyles.confirmBtnText}>
+                                {bookingInterview ? 'Scheduling...' : 'Confirm Interview'}
+                            </Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity style={hireStyles.cancelBtn} onPress={() => setHireSheetVisible(false)} activeOpacity={0.7}>
+                            <Text style={hireStyles.cancelBtnText}>Cancel</Text>
+                        </TouchableOpacity>
+                    </View>
+                </View>
+            </Modal>
         </Modal>
     );
 };

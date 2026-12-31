@@ -17,7 +17,9 @@ import {
     Keyboard,
     LayoutAnimation,
     ActivityIndicator,
+    Alert,
 } from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
 
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
@@ -128,7 +130,7 @@ const formatBubbleTime = (
 };
 
 const StatusIcon: React.FC<{
-    status: ClientChatMessage['status'];
+    status: ClientChatMessage['status'] | 'read';
 }> = ({ status }) => {
     if (status === 'sending') {
         return (
@@ -146,6 +148,16 @@ const StatusIcon: React.FC<{
                 name="alert-circle"
                 size={13}
                 color="#FCA5A5"
+            />
+        );
+    }
+
+    if (status === 'read') {
+        return (
+            <Ionicons
+                name="checkmark-done"
+                size={14}
+                color="#38BDF8"
             />
         );
     }
@@ -969,15 +981,22 @@ const ChatScreen: React.FC =
                         </View>
                     )}
 
-                    <Text
-                        style={
-                            styles.headerName
-                        }
-                        numberOfLines={1}
-                    >
-                        {otherUserName ||
-                            'Wakajob User'}
-                    </Text>
+                    <View style={{ flex: 1 }}>
+                        <Text
+                            style={
+                                styles.headerName
+                            }
+                            numberOfLines={1}
+                        >
+                            {otherUserName ||
+                                'Wakajob User'}
+                        </Text>
+                        {draft.trim().length > 0 && (
+                            <Text style={{ fontSize: 11, color: '#DBEAFE' }}>
+                                typing...
+                            </Text>
+                        )}
+                    </View>
                 </View>
 
                 {!!jobTitle && (
@@ -998,7 +1017,7 @@ const ChatScreen: React.FC =
                             }
                             numberOfLines={1}
                         >
-                            {jobTitle}
+                            {`${jobTitle} - In progress`}
                         </Text>
                     </View>
                 )}
@@ -1101,6 +1120,17 @@ const ChatScreen: React.FC =
                         onLayout={
                             scrollToEnd
                         }
+                        ListEmptyComponent={
+                            <View style={{ alignItems: 'center', justifyContent: 'center', paddingTop: 80, paddingHorizontal: 32 }}>
+                                <Ionicons name="chatbubbles-outline" size={48} color="#93C5FD" />
+                                <Text style={{ marginTop: 12, fontSize: 17, fontWeight: '700', color: '#1E293B' }}>
+                                    No Messages Yet...
+                                </Text>
+                                <Text style={{ marginTop: 6, fontSize: 13, color: '#64748B', textAlign: 'center' }}>
+                                    Send a message to start discussing this opportunity.
+                                </Text>
+                            </View>
+                        }
                         keyboardShouldPersistTaps="handled"
                         keyboardDismissMode={
                             Platform.OS ===
@@ -1129,12 +1159,34 @@ const ChatScreen: React.FC =
                         style={
                             styles.attachBtn
                         }
-                        disabled
+                        onPress={async () => {
+                            try {
+                                const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+                                if (status !== 'granted') {
+                                    Alert.alert('Permission needed', 'Allow photo library access to attach files.');
+                                    return;
+                                }
+                                const result = await ImagePicker.launchImageLibraryAsync({
+                                    mediaTypes: ImagePicker.MediaTypeOptions.Images,
+                                    quality: 0.8,
+                                });
+                                if (!result.canceled && result.assets.length > 0) {
+                                    const fileName = result.assets[0].fileName || 'attachment.jpg';
+                                    sendMessage(
+                                        conversationId,
+                                        otherUserId,
+                                        `[Attachment: ${fileName}]`
+                                    );
+                                }
+                            } catch {
+                                Alert.alert('Attachment Error', 'Could not attach file.');
+                            }
+                        }}
                     >
                         <Ionicons
                             name="attach-outline"
                             size={22}
-                            color="#9CA3AF"
+                            color="#1972ca"
                         />
                     </TouchableOpacity>
 

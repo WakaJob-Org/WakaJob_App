@@ -545,7 +545,16 @@ const DashboardScreen: React.FC = () => {
                     </View>
                 </View>
 
-                <Text style={styles.availableJobsLabel}>Available Jobs</Text>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <Text style={styles.availableJobsLabel}>Available Jobs</Text>
+                    <TouchableOpacity
+                        style={{ flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: 'rgba(255,255,255,0.2)', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999 }}
+                        onPress={() => navigation.navigate('ServiceProviders')}
+                    >
+                        <Ionicons name="people-outline" size={14} color="#FFFFFF" />
+                        <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>Find Providers</Text>
+                    </TouchableOpacity>
+                </View>
 
                 <View style={styles.searchRow}>
                     <View style={styles.searchInputWrapper}>

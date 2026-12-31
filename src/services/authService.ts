@@ -77,6 +77,7 @@ const authService = {
 
       if (token) {
         console.log('--- TOKEN EXTRACTED FROM SIGNUP ---');
+        await this.clearChatSession();
         await this.setToken(token);
         if (refreshToken) {
           await SecureStore.setItemAsync('refresh_token', refreshToken);
@@ -118,6 +119,7 @@ const authService = {
 
       if (token) {
         console.log('--- TOKEN EXTRACTED FROM SIGNIN ---');
+        await this.clearChatSession();
         // Never reuse a chat token from a previous account on this device.
         await this.clearChatSession();
         await this.setToken(token);

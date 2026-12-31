@@ -13,7 +13,9 @@ import {
     Alert,
     RefreshControl,
     ActivityIndicator,
+    Switch,
 } from 'react-native';
+import providerService from '../../services/providerService';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
@@ -51,6 +53,8 @@ const ProfileScreen: React.FC = () => {
     const [refreshing, setRefreshing] = useState(false);
     const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
     const [editSection, setEditSection] = useState<'none' | 'personal' | 'skills'>('none');
+    const [isPublicProfile, setIsPublicProfile] = useState(false);
+    const [tradeTitle, setTradeTitle] = useState('');
 
     useFocusEffect(
         React.useCallback(() => {
@@ -107,6 +111,13 @@ const ProfileScreen: React.FC = () => {
 
                         // Mark as loaded so we don't fetch automatically again
                         setHasLoadedOnce(true);
+
+                        if (user.id || user._id) {
+                            const uid = user.id || user._id;
+                            const showcase = await providerService.getShowcaseSettings(uid);
+                            setIsPublicProfile(user.is_public !== undefined ? Boolean(user.is_public) : showcase.is_public);
+                            setTradeTitle(user.trade_title || showcase.trade_title || user.skill_category || '');
+                        }
                     }
                 } catch (error) {
                     console.error('Error fetching profile:', error);
@@ -770,6 +781,74 @@ const ProfileScreen: React.FC = () => {
                             </View>
                         </TouchableOpacity>
                     )}
+
+                    {/* Public Service Provider Directory & Visibility Toggle */}
+                    <View style={styles.listItem}>
+                        <View style={styles.listLeft}>
+                            <Ionicons name="globe-outline" size={20} color="#1972ca" />
+                            <View>
+                                <Text style={styles.listItemText}>Public Service Profile</Text>
+                                <Text style={{ fontSize: 11, color: '#64748B' }}>
+                                    {isPublicProfile ? 'Discoverable in Service Directory' : 'Hidden from Service Directory'}
+                                </Text>
+                            </View>
+                        </View>
+                        <Switch
+                            value={isPublicProfile}
+                            onValueChange={async (val) => {
+                                setIsPublicProfile(val);
+                                if (userId) {
+                                    await providerService.saveShowcaseSettings(userId, {
+                                        is_public: val,
+                                        trade_title: tradeTitle || skillCategory || 'Skilled Tradesperson',
+                                        service_category: skillCategory || 'General Trade',
+                                        service_area: '',
+                                        years_in_business: '',
+                                    });
+                                }
+                            }}
+                            trackColor={{ false: '#E2E8F0', true: '#1972ca' }}
+                            thumbColor="#FFFFFF"
+                        />
+                    </View>
+
+                    <TouchableOpacity
+                        style={styles.listItem}
+                        onPress={() =>
+                            navigation.navigate('ProviderProfile', {
+                                provider: {
+                                    id: userId || 'me',
+                                    full_name: username || 'My Profile',
+                                    trade_title: tradeTitle || skillCategory || 'Skilled Tradesperson',
+                                    service_category: skillCategory,
+                                    bio,
+                                    skills: skills.map((s) => s.name),
+                                    is_public: isPublicProfile,
+                                    is_verified: isVerified,
+                                    profile_image_url: profilePhoto,
+                                    phone_number: phone,
+                                },
+                            })
+                        }
+                    >
+                        <View style={styles.listLeft}>
+                            <Ionicons name="eye-outline" size={20} color="#1972ca" />
+                            <Text style={styles.listItemText}>Preview Public Profile</Text>
+                        </View>
+                        <View style={styles.listPlusBadge}>
+                            <Ionicons name="chevron-forward" size={14} color="#1972ca" />
+                        </View>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity style={styles.listItem} onPress={() => navigation.navigate('ServiceProviders')}>
+                        <View style={styles.listLeft}>
+                            <Ionicons name="people-outline" size={20} color="#1972ca" />
+                            <Text style={styles.listItemText}>Browse Service Providers</Text>
+                        </View>
+                        <View style={styles.listPlusBadge}>
+                            <Ionicons name="chevron-forward" size={14} color="#1972ca" />
+                        </View>
+                    </TouchableOpacity>
 
                     {role === 'employer' && isVerified && (
                         <TouchableOpacity style={styles.listItem} onPress={() => navigation.navigate('EmployerDashboard')}>

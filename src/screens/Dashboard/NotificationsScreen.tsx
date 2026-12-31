@@ -5,6 +5,7 @@ import {
     Text,
     TouchableOpacity,
     FlatList,
+    Modal,
     Dimensions,
     StatusBar,
     RefreshControl,
@@ -34,6 +35,7 @@ const NotificationsScreen: React.FC = () => {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [openingJobId, setOpeningJobId] = useState<string | null>(null);
+    const [selectedNotification, setSelectedNotification] = useState<Notification | null>(null);
 
     const fetchNotifications = async () => {
         try {
@@ -87,11 +89,8 @@ const NotificationsScreen: React.FC = () => {
         ));
         if (wasUnread) setUnreadCount(unreadCount - 1);
 
-        // Open the job this notification is about (if it has one) straight away;
-        // marking it read happens in the background.
-        if (item.jobId) {
-            openJob(item.jobId);
-        }
+        // Open detail sheet (user can jump to job/application or message company)
+        setSelectedNotification(item);
 
         try {
             await notificationService.markAsRead(id);
@@ -161,14 +160,37 @@ const NotificationsScreen: React.FC = () => {
         }
     };
 
-    // What the current tab shows: everything, only unread, or only read.
+    // Filter between All and Unread, then group into RECENT vs EARLIER
     const visibleNotifications = notifications.filter((n) =>
-        activeTab === 'Unread' ? n.isUnread : activeTab === 'Read' ? !n.isUnread : true
+        activeTab === 'Unread' ? n.isUnread : true
     );
+
+    const isRecentNotification = (n: Notification) => {
+        const t = String(n.time || '').toLowerCase();
+        return t.includes('just now') || t.includes('min') || t.includes('hour') || t.includes('h ago') || t.includes('today');
+    };
+
+    const recentList = visibleNotifications.filter(isRecentNotification);
+    const earlierList = visibleNotifications.filter((n) => !isRecentNotification(n));
+    const groupedData: Array<{ kind: 'header'; title: string; id: string } | { kind: 'item'; data: Notification; id: string }> = [
+        ...(recentList.length > 0 ? [{ kind: 'header' as const, title: 'RECENT', id: 'hdr-recent' }, ...recentList.map((d) => ({ kind: 'item' as const, data: d, id: d.id }))] : []),
+        ...(earlierList.length > 0 ? [{ kind: 'header' as const, title: 'EARLIER', id: 'hdr-earlier' }, ...earlierList.map((d) => ({ kind: 'item' as const, data: d, id: d.id }))] : []),
+    ];
 
     const onRefresh = () => {
         setRefreshing(true);
         fetchNotifications();
+    };
+
+    const renderGroupedRow = ({ item, index }: { item: { kind: 'header'; title: string; id: string } | { kind: 'item'; data: Notification; id: string }; index: number }) => {
+        if (item.kind === 'header') {
+            return (
+                <Text style={{ fontSize: 12, fontWeight: '800', color: '#64748B', letterSpacing: 1, marginTop: 14, marginBottom: 8 }}>
+                    {item.title}
+                </Text>
+            );
+        }
+        return renderItem({ item: item.data, index });
     };
 
     const renderItem = ({ item, index }: { item: Notification, index: number }) => {
@@ -240,13 +262,15 @@ const NotificationsScreen: React.FC = () => {
             </View>
 
             <View style={styles.tabsContainer}>
-                {['All', 'Unread', 'Read'].map((tab) => (
+                {['All', 'Unread'].map((tab) => (
                     <TouchableOpacity
                         key={tab}
                         style={[styles.tab, activeTab === tab && styles.activeTab]}
                         onPress={() => setActiveTab(tab)}
                     >
-                        <Text style={[styles.tabText, activeTab === tab && styles.activeTabText]}>{tab}</Text>
+                        <Text style={[styles.tabText, activeTab === tab && styles.activeTabText]}>
+                            {tab === 'Unread' && unreadCount > 0 ? `Unread (${unreadCount})` : tab}
+                        </Text>
                     </TouchableOpacity>
                 ))}
 
@@ -260,8 +284,8 @@ const NotificationsScreen: React.FC = () => {
             </View>
 
             <FlatList
-                data={visibleNotifications}
-                renderItem={renderItem}
+                data={groupedData}
+                renderItem={renderGroupedRow}
                 keyExtractor={(item) => item.id}
                 showsVerticalScrollIndicator={false}
                 contentContainerStyle={styles.listContent}
@@ -271,25 +295,74 @@ const NotificationsScreen: React.FC = () => {
                 ListEmptyComponent={
                     loading ? <View /> : (
                         <View style={{ alignItems: 'center', paddingTop: 60, paddingHorizontal: 30 }}>
-                            <Ionicons name={error ? 'cloud-offline-outline' : 'notifications-off-outline'} size={48} color="#9BA4B1" />
-                            <Text style={{ marginTop: 12, fontSize: 16, fontWeight: '700', color: '#111827' }}>
-                                {error
-                                    ? 'Could not load notifications'
-                                    : notifications.length > 0 && activeTab === 'Unread'
-                                        ? 'No unread notifications'
-                                        : notifications.length > 0 && activeTab === 'Read'
-                                            ? 'No read notifications'
-                                            : 'No notifications yet'}
+                            <Ionicons name={error ? 'cloud-offline-outline' : 'checkmark-done-circle-outline'} size={52} color="#1972ca" />
+                            <Text style={{ marginTop: 12, fontSize: 17, fontWeight: '700', color: '#111827' }}>
+                                {error ? 'Could not load notifications' : "You're all caught up"}
                             </Text>
-                            <Text style={{ marginTop: 6, fontSize: 13, color: '#6B7280', textAlign: 'center' }}>
-                                {error || (notifications.length > 0
-                                    ? 'Switch tabs to see your other notifications.'
-                                    : 'When something happens on your account, it will show up here.')}
+                            <Text style={{ marginTop: 6, fontSize: 13, color: '#6B7280', textAlign: 'center', marginBottom: 18 }}>
+                                {error || 'No new notifications right now. Pull down or tap Refresh to check again.'}
                             </Text>
+                            <TouchableOpacity
+                                style={{ backgroundColor: '#1972ca', paddingHorizontal: 22, paddingVertical: 10, borderRadius: 999 }}
+                                onPress={onRefresh}
+                            >
+                                <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 14 }}>Refresh</Text>
+                            </TouchableOpacity>
                         </View>
                     )
                 }
             />
+
+            {/* Notification Detail Sheet */}
+            <Modal
+                visible={!!selectedNotification}
+                transparent
+                animationType="slide"
+                onRequestClose={() => setSelectedNotification(null)}
+            >
+                <View style={{ flex: 1, backgroundColor: 'rgba(15,23,42,0.5)', justifyContent: 'flex-end' }}>
+                    <View style={{ backgroundColor: '#FFFFFF', borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 22 }}>
+                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                            <Text style={{ fontSize: 18, fontWeight: '800', color: '#0F172A', flex: 1 }}>
+                                {selectedNotification?.title}
+                            </Text>
+                            <TouchableOpacity onPress={() => setSelectedNotification(null)}>
+                                <Ionicons name="close" size={24} color="#334155" />
+                            </TouchableOpacity>
+                        </View>
+                        <Text style={{ fontSize: 12, color: '#64748B', marginBottom: 10 }}>{selectedNotification?.time}</Text>
+                        <Text style={{ fontSize: 15, color: '#334155', lineHeight: 22, marginBottom: 20 }}>
+                            {selectedNotification?.description}
+                        </Text>
+
+                        <View style={{ gap: 10 }}>
+                            <TouchableOpacity
+                                style={{ backgroundColor: '#1972ca', paddingVertical: 14, borderRadius: 12, alignItems: 'center' }}
+                                onPress={() => {
+                                    const n = selectedNotification;
+                                    setSelectedNotification(null);
+                                    if (n?.jobId) {
+                                        openJob(n.jobId);
+                                    } else {
+                                        (navigation as any).navigate('MainTabs', { screen: 'Applications' });
+                                    }
+                                }}
+                            >
+                                <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 15 }}>View application</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                style={{ backgroundColor: '#EFF6FF', paddingVertical: 14, borderRadius: 12, alignItems: 'center' }}
+                                onPress={() => {
+                                    setSelectedNotification(null);
+                                    (navigation as any).navigate('MainTabs', { screen: 'Chat' });
+                                }}
+                            >
+                                <Text style={{ color: '#1972ca', fontWeight: '700', fontSize: 15 }}>Message Company</Text>
+                            </TouchableOpacity>
+                        </View>
+                    </View>
+                </View>
+            </Modal>
         </View>
     );
 };

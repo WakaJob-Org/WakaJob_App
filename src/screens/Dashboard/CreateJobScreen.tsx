@@ -38,18 +38,41 @@ const CreateJobScreen: React.FC<CreateJobScreenProps> = ({ isVisible, onClose, o
     
     // Form State
     const [jobPhoto, setJobPhoto] = useState<string | null>(null);
+    const [secondaryPhoto, setSecondaryPhoto] = useState<string | null>(null);
     const [jobTitle, setJobTitle] = useState('');
     const [category, setCategory] = useState('');
     const [location, setLocation] = useState('');
+    const [isRemote, setIsRemote] = useState(false);
     const [description, setDescription] = useState('');
     const [salary, setSalary] = useState('');
     const [jobType, setJobType] = useState('Full-time');
+
+    // Required Skills
+    const [requiredSkills, setRequiredSkills] = useState<string[]>([]);
+    const [customSkill, setCustomSkill] = useState('');
+
+    // Benefits
+    const [benefits, setBenefits] = useState<string[]>([]);
+    const [currentBenefit, setCurrentBenefit] = useState('');
 
     // Custom Requirements (The "Dynamic Cart")
     const [customReqs, setCustomReqs] = useState<string[]>([]);
     const [currentReq, setCurrentReq] = useState('');
 
+    const [reviewModalVisible, setReviewModalVisible] = useState(false);
     const [loading, setLoading] = useState(false);
+
+    const SUGGESTED_SKILLS = [
+        'Electrical',
+        'Plumbing',
+        'Carpentry',
+        'Tailoring',
+        'Masonry',
+        'Welding',
+        'Painting',
+        'Driving',
+        'Customer Service',
+    ];
 
     const JOB_TYPES = ['Full-time', 'Part-time', 'Contract', 'Task-based'];
 
@@ -68,6 +91,17 @@ const CreateJobScreen: React.FC<CreateJobScreenProps> = ({ isVisible, onClose, o
             setJobType(mappedJobType);
             
             setJobPhoto(jobToEdit.image_url || jobToEdit.job_image || null);
+            setIsRemote(Boolean(jobToEdit.is_remote));
+            if (Array.isArray(jobToEdit.required_skills)) {
+                setRequiredSkills(jobToEdit.required_skills);
+            } else if (typeof jobToEdit.required_skills === 'string' && jobToEdit.required_skills.trim()) {
+                setRequiredSkills(jobToEdit.required_skills.split(',').map((s: string) => s.trim()).filter(Boolean));
+            }
+            if (Array.isArray(jobToEdit.benefits)) {
+                setBenefits(jobToEdit.benefits);
+            } else if (typeof jobToEdit.benefits === 'string' && jobToEdit.benefits.trim()) {
+                setBenefits(jobToEdit.benefits.split(',').map((s: string) => s.trim()).filter(Boolean));
+            }
             
             if (jobToEdit.qualifications) {
                 setCustomReqs(jobToEdit.qualifications.split(',').map((q: string) => q.trim()).filter((q: string) => q));
@@ -82,7 +116,7 @@ const CreateJobScreen: React.FC<CreateJobScreenProps> = ({ isVisible, onClose, o
         }
     }, [jobToEdit]);
 
-    const handlePickImage = async () => {
+    const handlePickImage = async (slot: 'primary' | 'secondary' = 'primary') => {
         const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
         if (status !== 'granted') {
             Alert.alert('Permission denied', 'We need permission to access your photo library.');
@@ -96,7 +130,33 @@ const CreateJobScreen: React.FC<CreateJobScreenProps> = ({ isVisible, onClose, o
         });
 
         if (!result.canceled && result.assets.length > 0) {
-            setJobPhoto(result.assets[0].uri);
+            if (slot === 'secondary') {
+                setSecondaryPhoto(result.assets[0].uri);
+            } else {
+                setJobPhoto(result.assets[0].uri);
+            }
+        }
+    };
+
+    const toggleSkill = (skill: string) => {
+        setRequiredSkills((prev) =>
+            prev.includes(skill) ? prev.filter((s) => s !== skill) : [...prev, skill]
+        );
+    };
+
+    const addCustomSkill = () => {
+        const trimmed = customSkill.trim();
+        if (trimmed && !requiredSkills.includes(trimmed)) {
+            setRequiredSkills([...requiredSkills, trimmed]);
+            setCustomSkill('');
+        }
+    };
+
+    const addBenefit = () => {
+        const trimmed = currentBenefit.trim();
+        if (trimmed) {
+            setBenefits([...benefits, trimmed]);
+            setCurrentBenefit('');
         }
     };
 
@@ -119,12 +179,21 @@ const CreateJobScreen: React.FC<CreateJobScreenProps> = ({ isVisible, onClose, o
         }
     };
 
+    const handleOpenReview = () => {
+        if (!jobTitle || (!location && !isRemote) || !description || !category || !jobPhoto) {
+            Alert.alert('Missing Information', 'Please fill in all required fields and upload a photo of the job site.');
+            return;
+        }
+        setReviewModalVisible(true);
+    };
+
     const handlePostJob = async () => {
-        if (!jobTitle || !location || !description || !category || !jobPhoto) {
+        if (!jobTitle || (!location && !isRemote) || !description || !category || !jobPhoto) {
             Alert.alert('Missing Information', 'Please fill in all required fields and upload a photo of the job site.');
             return;
         }
 
+        setReviewModalVisible(false);
         setLoading(true);
         try {
             const user = await authService.getUser();
@@ -137,10 +206,17 @@ const CreateJobScreen: React.FC<CreateJobScreenProps> = ({ isVisible, onClose, o
             const formData = new FormData();
             formData.append('title', jobTitle);
             formData.append('description', description.trim());
-            formData.append('location', location);
+            formData.append('location', isRemote && !location.trim() ? 'Remote' : location);
             formData.append('category', category);
             formData.append('salary', salary || 'Competitive');
             formData.append('job_type', jobType);
+            formData.append('is_remote', String(isRemote));
+            if (requiredSkills.length > 0) {
+                formData.append('required_skills', requiredSkills.join(', '));
+            }
+            if (benefits.length > 0) {
+                formData.append('benefits', benefits.join(', '));
+            }
             
             // Combine requirements
             const allQuals = customReqs.join(', ');
@@ -220,26 +296,47 @@ const CreateJobScreen: React.FC<CreateJobScreenProps> = ({ isVisible, onClose, o
             >
                 <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
                     
-                    {/* 1. Job Photo & Basic Info */}
+                    {/* 1. Job Photos (2 Dropzones) & Basic Info */}
                     <View style={styles.imageSection}>
-                        <TouchableOpacity style={styles.imagePlaceholder} onPress={handlePickImage} activeOpacity={0.9}>
-                            {jobPhoto ? (
-                                <Image source={{ uri: jobPhoto }} style={styles.heroImage} />
-                            ) : (
-                                <View style={styles.placeholderContent}>
-                                    <View style={styles.iconCircle}>
-                                        <Ionicons name="camera" size={32} color="#1972ca" />
+                        <View style={{ flexDirection: 'row', gap: 10 }}>
+                            <TouchableOpacity style={[styles.imagePlaceholder, { flex: 1 }]} onPress={() => handlePickImage('primary')} activeOpacity={0.9}>
+                                {jobPhoto ? (
+                                    <Image source={{ uri: jobPhoto }} style={styles.heroImage} />
+                                ) : (
+                                    <View style={styles.placeholderContent}>
+                                        <View style={styles.iconCircle}>
+                                            <Ionicons name="camera" size={26} color="#1972ca" />
+                                        </View>
+                                        <Text style={styles.placeholderText}>Job Site Photo *</Text>
+                                        <Text style={styles.placeholderSubtext}>Primary photo</Text>
                                     </View>
-                                    <Text style={styles.placeholderText}>Add Job Site Photo *</Text>
-                                    <Text style={styles.placeholderSubtext}>Show workers where they will be working</Text>
-                                </View>
-                            )}
-                            {jobPhoto && (
-                                <TouchableOpacity style={styles.editImageBadge} onPress={handlePickImage}>
-                                    <Ionicons name="pencil" size={16} color="#FFF" />
-                                </TouchableOpacity>
-                            )}
-                        </TouchableOpacity>
+                                )}
+                                {jobPhoto && (
+                                    <TouchableOpacity style={styles.editImageBadge} onPress={() => handlePickImage('primary')}>
+                                        <Ionicons name="pencil" size={16} color="#FFF" />
+                                    </TouchableOpacity>
+                                )}
+                            </TouchableOpacity>
+
+                            <TouchableOpacity style={[styles.imagePlaceholder, { flex: 1 }]} onPress={() => handlePickImage('secondary')} activeOpacity={0.9}>
+                                {secondaryPhoto ? (
+                                    <Image source={{ uri: secondaryPhoto }} style={styles.heroImage} />
+                                ) : (
+                                    <View style={styles.placeholderContent}>
+                                        <View style={styles.iconCircle}>
+                                            <Ionicons name="images-outline" size={26} color="#1972ca" />
+                                        </View>
+                                        <Text style={styles.placeholderText}>Extra Photo</Text>
+                                        <Text style={styles.placeholderSubtext}>Optional</Text>
+                                    </View>
+                                )}
+                                {secondaryPhoto && (
+                                    <TouchableOpacity style={styles.editImageBadge} onPress={() => handlePickImage('secondary')}>
+                                        <Ionicons name="pencil" size={16} color="#FFF" />
+                                    </TouchableOpacity>
+                                )}
+                            </TouchableOpacity>
+                        </View>
                     </View>
 
                     <View style={styles.formContent}>
@@ -283,6 +380,21 @@ const CreateJobScreen: React.FC<CreateJobScreenProps> = ({ isVisible, onClose, o
                                     />
                                 </View>
                             </View>
+
+                            <TouchableOpacity
+                                style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 14, gap: 10 }}
+                                onPress={() => setIsRemote((prev) => !prev)}
+                                activeOpacity={0.8}
+                            >
+                                <Ionicons
+                                    name={isRemote ? 'checkbox' : 'square-outline'}
+                                    size={22}
+                                    color={isRemote ? '#1972ca' : '#64748B'}
+                                />
+                                <Text style={{ fontSize: 14, fontWeight: '600', color: '#334155' }}>
+                                    This job can be done remotely
+                                </Text>
+                            </TouchableOpacity>
                             <View style={styles.inputWrapper}>
                                 <Text style={styles.label}>Salary Range</Text>
                                 <TextInput
@@ -298,6 +410,65 @@ const CreateJobScreen: React.FC<CreateJobScreenProps> = ({ isVisible, onClose, o
 
                         {/* 3. Job Type */}
                         {renderChipSelector("Employment Type", JOB_TYPES, jobType, setJobType)}
+
+                        {/* Required Skills Selector */}
+                        <View style={styles.formSection}>
+                            <Text style={styles.sectionHeading}>Required Skills</Text>
+                            <View style={styles.chipContainer}>
+                                {SUGGESTED_SKILLS.map((skill) => {
+                                    const active = requiredSkills.includes(skill);
+                                    return (
+                                        <TouchableOpacity
+                                            key={skill}
+                                            style={[styles.chip, active && styles.chipSelected]}
+                                            onPress={() => toggleSkill(skill)}
+                                        >
+                                            <Text style={[styles.chipText, active && styles.chipTextSelected]}>
+                                                {skill}
+                                            </Text>
+                                        </TouchableOpacity>
+                                    );
+                                })}
+                            </View>
+                            <View style={[styles.addReqRow, { marginTop: 10 }]}>
+                                <TextInput
+                                    style={[styles.input, { flex: 1 }]}
+                                    placeholder="Add custom skill..."
+                                    placeholderTextColor="#9CA3AF"
+                                    value={customSkill}
+                                    onChangeText={setCustomSkill}
+                                />
+                                <TouchableOpacity style={styles.addBtn} onPress={addCustomSkill}>
+                                    <Ionicons name="add" size={24} color="#FFF" />
+                                </TouchableOpacity>
+                            </View>
+                        </View>
+
+                        {/* Benefits */}
+                        <View style={styles.formSection}>
+                            <Text style={styles.sectionHeading}>Benefits (Optional)</Text>
+                            <View style={styles.addReqRow}>
+                                <TextInput
+                                    style={[styles.input, { flex: 1 }]}
+                                    placeholder="e.g. Transport allowance, Lunch provided"
+                                    placeholderTextColor="#9CA3AF"
+                                    value={currentBenefit}
+                                    onChangeText={setCurrentBenefit}
+                                />
+                                <TouchableOpacity style={styles.addBtn} onPress={addBenefit}>
+                                    <Ionicons name="add" size={24} color="#FFF" />
+                                </TouchableOpacity>
+                            </View>
+                            {benefits.map((b, i) => (
+                                <View key={i} style={[styles.reqItem, { marginTop: 6 }]}>
+                                    <Ionicons name="gift-outline" size={18} color="#1972ca" />
+                                    <Text style={styles.reqItemText}>{b}</Text>
+                                    <TouchableOpacity onPress={() => setBenefits(benefits.filter((_, idx) => idx !== i))}>
+                                        <Ionicons name="trash-outline" size={18} color="#EF4444" />
+                                    </TouchableOpacity>
+                                </View>
+                            ))}
+                        </View>
 
                         {/* 4. Description */}
                         <View style={styles.formSection}>
@@ -344,21 +515,79 @@ const CreateJobScreen: React.FC<CreateJobScreenProps> = ({ isVisible, onClose, o
                             </View>
                         </View>
 
-                        {/* Post Button */}
+                        {/* Review & Post Button */}
                         <TouchableOpacity 
                             style={[styles.postButton, loading && styles.postButtonDisabled]} 
-                            onPress={handlePostJob}
+                            onPress={isEditing ? handlePostJob : handleOpenReview}
                             disabled={loading}
                         >
                             {loading ? (
                                 <ActivityIndicator color="#FFF" />
                             ) : (
                                 <>
-                                    <Text style={styles.postButtonText}>{isEditing ? 'Save Changes' : 'Launch Opportunity'}</Text>
-                                    <Ionicons name={isEditing ? "save-outline" : "paper-plane"} size={20} color="#FFF" style={{ marginLeft: 10 }} />
+                                    <Text style={styles.postButtonText}>{isEditing ? 'Save Changes' : 'Review Job'}</Text>
+                                    <Ionicons name={isEditing ? "save-outline" : "eye-outline"} size={20} color="#FFF" style={{ marginLeft: 10 }} />
                                 </>
                             )}
                         </TouchableOpacity>
+
+                        {/* Review Job -> Publish Confirmation Modal */}
+                        <Modal
+                            visible={reviewModalVisible}
+                            animationType="slide"
+                            transparent
+                            onRequestClose={() => setReviewModalVisible(false)}
+                        >
+                            <View style={{ flex: 1, backgroundColor: 'rgba(15,23,42,0.55)', justifyContent: 'flex-end' }}>
+                                <View style={{ backgroundColor: '#FFF', borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, maxHeight: '82%' }}>
+                                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+                                        <Text style={{ fontSize: 18, fontWeight: '800', color: '#0F172A' }}>Review Job</Text>
+                                        <TouchableOpacity onPress={() => setReviewModalVisible(false)}>
+                                            <Ionicons name="close" size={24} color="#334155" />
+                                        </TouchableOpacity>
+                                    </View>
+                                    <ScrollView showsVerticalScrollIndicator={false}>
+                                        {jobPhoto ? (
+                                            <Image source={{ uri: jobPhoto }} style={{ width: '100%', height: 150, borderRadius: 14, marginBottom: 14 }} />
+                                        ) : null}
+                                        <Text style={{ fontSize: 20, fontWeight: '800', color: '#0F172A' }}>{jobTitle}</Text>
+                                        <Text style={{ fontSize: 14, color: '#64748B', marginTop: 4 }}>
+                                            {category} • {jobType} • {isRemote ? 'Remote Possible' : location}
+                                        </Text>
+                                        <Text style={{ fontSize: 15, fontWeight: '700', color: '#1972ca', marginTop: 8 }}>
+                                            {salary || 'Competitive'}
+                                        </Text>
+                                        <Text style={{ fontSize: 14, color: '#334155', marginTop: 12, lineHeight: 20 }}>
+                                            {description}
+                                        </Text>
+                                        {requiredSkills.length > 0 && (
+                                            <Text style={{ fontSize: 13, color: '#475569', marginTop: 12 }}>
+                                                Skills: {requiredSkills.join(', ')}
+                                            </Text>
+                                        )}
+                                        {benefits.length > 0 && (
+                                            <Text style={{ fontSize: 13, color: '#475569', marginTop: 6 }}>
+                                                Benefits: {benefits.join(', ')}
+                                            </Text>
+                                        )}
+                                    </ScrollView>
+                                    <View style={{ flexDirection: 'row', gap: 10, marginTop: 16 }}>
+                                        <TouchableOpacity
+                                            style={{ flex: 1, paddingVertical: 14, borderRadius: 12, backgroundColor: '#F1F5F9', alignItems: 'center' }}
+                                            onPress={() => setReviewModalVisible(false)}
+                                        >
+                                            <Text style={{ fontWeight: '700', color: '#334155' }}>Edit</Text>
+                                        </TouchableOpacity>
+                                        <TouchableOpacity
+                                            style={{ flex: 1.5, paddingVertical: 14, borderRadius: 12, backgroundColor: '#1972ca', alignItems: 'center' }}
+                                            onPress={handlePostJob}
+                                        >
+                                            <Text style={{ fontWeight: '700', color: '#FFFFFF' }}>Publish</Text>
+                                        </TouchableOpacity>
+                                    </View>
+                                </View>
+                            </View>
+                        </Modal>
                         
                         <Text style={styles.disclaimer}>
                             By launching, you confirm this information is accurate and agree to WakaJob's professional standards.

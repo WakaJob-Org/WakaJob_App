@@ -16,6 +16,8 @@ import JobDetailsScreen from '../components/JobDetailsScreen';
 import JobApplicantsScreen from '../screens/Applications/JobApplicantsScreen';
 import ChatScreen from '../screens/Chat/ChatScreen';
 import ProfileSetupScreen from '../screens/Profile/ProfileSetupScreen';
+import ServiceProvidersScreen from '../screens/Providers/ServiceProvidersScreen';
+import ProviderProfileScreen from '../screens/Providers/ProviderProfileScreen';
 import EmployerVerificationScreen from '../screens/Auth/Verification/EmployerVerificationScreen';
 import VerificationPendingScreen from '../screens/Verification/VerificationPendingScreen';
 import VerificationSuccessScreen from '../screens/Verification/VerificationSuccessScreen';
@@ -100,6 +102,8 @@ const AppStack = () => {
             <Stack.Screen name="JobApplicants" component={JobApplicantsScreen} />
             <Stack.Screen name="ChatConversation" component={ChatScreen} />
             <Stack.Screen name="ProfileSetup" component={ProfileSetupScreen} />
+            <Stack.Screen name="ServiceProviders" component={ServiceProvidersScreen} />
+            <Stack.Screen name="ProviderProfile" component={ProviderProfileScreen} />
             <Stack.Screen name="EmployerVerification" component={EmployerVerificationScreen} />
             <Stack.Screen name="VerificationPending" component={VerificationPendingScreen} />
             <Stack.Screen name="VerificationSuccess" component={VerificationSuccessScreen} />

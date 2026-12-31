@@ -51,7 +51,7 @@ const EmptyState = ({ onBrowse }: { onBrowse: () => void }) => (
         <View style={styles.emptyIconCircle}>
             <Ionicons name="chatbubbles-outline" size={48} color="#1972ca" />
         </View>
-        <Text style={styles.emptyTitle}>No messages yet</Text>
+        <Text style={styles.emptyTitle}>No Messages Yet...</Text>
         <Text style={styles.emptySubtitle}>
             Start a conversation by messaging a worker or employer from their profile.
         </Text>
@@ -247,7 +247,7 @@ const styles = StyleSheet.create({
     rowBottomLine: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 },
     preview: { fontSize: 13, color: '#9CA3AF', flex: 1 },
     previewUnread: { color: '#374151', fontWeight: '600' },
-    badge: { minWidth: 20, height: 20, borderRadius: 10, backgroundColor: '#1972ca', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 5, marginLeft: 8 },
+    badge: { minWidth: 20, height: 20, borderRadius: 10, backgroundColor: '#10B981', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 5, marginLeft: 8 },
     badgeText: { color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
     emptyContainer: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 40 },
     emptyIconCircle: { width: 96, height: 96, borderRadius: 48, backgroundColor: '#EBF5FF', alignItems: 'center', justifyContent: 'center', marginBottom: 20 },

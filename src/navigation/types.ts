@@ -1,3 +1,5 @@
+import type { ServiceProvider } from '../services/providerService';
+
 export type AuthStackParamList = {
     Splash: undefined;
     Login: { redirectJob?: any } | undefined;
@@ -45,6 +47,8 @@ export type AppStackParamList = {
     JobApplicants: { jobId: string; jobTitle: string };
     ChatConversation: ChatConversationParams;
     ProfileSetup: undefined;
+    ServiceProviders: undefined;
+    ProviderProfile: { provider?: ServiceProvider; providerId?: string };
 
     // Auth screens accessible from within the app (for apply gate)
     Login: { redirectJob?: any } | undefined;
